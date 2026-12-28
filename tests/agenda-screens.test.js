@@ -4,7 +4,7 @@ import { AGENDA_DAYS, AGENDA_SLOTS, createAgendaPlan } from '../assets/js/featur
 import { agendaMarkup, createAgendaView } from '../assets/js/features/agenda-view.js';
 import { calendarEvents, monthHtml, sessionOverview, sessionsHtml } from '../assets/js/features/agenda-sessions-view.js';
 import { planningGroups, planningHtml, planningRail, draftActions } from '../assets/js/features/agenda-planning-view.js';
-import { agendaAccounts, agendaAvailabilityByAccount, withReminder, pollReminders, withPollReminder } from '../assets/js/shared/campaign-session.js';
+import { agendaAccounts, agendaAvailabilityByAccount, withReminder, pollReminders, withPollReminder, invitationNote } from '../assets/js/shared/campaign-session.js';
 
 const today = new Date(2026, 11, 21, 12);
 const alias = id => id === 'old' ? 'a' : id;
@@ -36,7 +36,10 @@ test('séances : une image réelle, des invités uniques et aucune image forcée
   const data = sessionOverview(l, {}, {uid:'gm',isAdmin:true});
   const html = agendaMarkup(sessionsHtml(data,l,v,true));
   assert.equal(data.people.length,2);
+  assert.match(html,/3 personnages dans le groupe · 1 non invité/);
+  assert.match(html,/sur 2 invités/);
   assert.match(html,/ag-v2-billboard theme-night/);
+  assert.match(html,/<img src="\/a.jpg" data-cover/);
   assert.match(html,/L’Abbaye &lt;engloutie&gt;/);
   assert.match(html,/20 h 15/);
   assert.match(html,/Relancer Pseudo &lt;b&gt;/);
@@ -44,6 +47,27 @@ test('séances : une image réelle, des invités uniques et aucune image forcée
   const bare = model({sessions:[{...fixed,questId:'g2'}]});
   const plain = sessionsHtml(sessionOverview(bare.l, {}, {uid:'gm',isAdmin:true}),bare.l,bare.v,true);
   assert.doesNotMatch(plain,/data-cover|theme-night/);
+});
+
+test('présences : un compte pour deux personnages, aucun double compte des alias', () => {
+  const same = (a,b) => alias(a) === alias(b);
+  const invited = [{uid:'a'}];
+  assert.equal(invitationNote([{uid:'a'},{uid:'old'}],invited,same),'');
+  const cast = [{uid:'old',characterId:'x'},{uid:'a',charId:'y'},{uid:'a',charId:'x'}];
+  assert.match(invitationNote(cast,invited,same),/2 personnages.*Une réponse par joueur/);
+  assert.match(invitationNote([{charId:'x'}],invited,same),/1 sans compte lié.*1 invité hors groupe/);
+});
+
+test('séances et planification : réserver la couverture de la mission sans agrandir la miniature', () => {
+  const group = {...groups[0],cover:'',coverId:'m1'};
+  const {l,v} = model({activeGroups:[group],sessions:[fixed]});
+  v.U.focus = group.id;
+  const sessions = agendaMarkup(sessionsHtml(sessionOverview(l, {}, {uid:'gm',isAdmin:true}),l,v,true));
+  const planning = agendaMarkup(planningHtml(planningGroups(l),l,v,true));
+  assert.match(sessions,/ag-v2-billboard theme-night/);
+  assert.equal(sessions.match(/<img data-cover="m1"/g)?.length,1);
+  assert.equal(planning.match(/<img data-cover="m1"/g)?.length,2);
+  assert.doesNotMatch(sessions + planning,/<img [^>]*data-cover="m1"[^>]*src=/);
 });
 
 test('planification : votes explicites, ordre du rail et sélection d’une date sans conflit', () => {

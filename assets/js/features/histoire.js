@@ -5,6 +5,7 @@
 // Admin uniquement — chaque mission a son histoire attachée
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { adminHeading } from '../shared/admin-ui.js';
 import { isTypingTarget } from '../shared/typing-target.js';
 import { getDocData, getCachedCollection, loadCollection, batchSaveInCol, useFullCollection } from '../data/firestore.js';
 import { readShopIndex } from '../shared/shop-index.js';
@@ -1356,8 +1357,8 @@ async function _ouvrirGestionDes() {
     menu: false, ask: null, addName: '', addStat: null, fresh: null,
     typing: false, toastTimer: null, characters, shop,
   };
-  openModal('', `<section class="dsa-shell" id="dsa-shell">
-    <header class="dsa-header"><div><h2>Compétences de dés</h2><p>Les jets disponibles en aventure et la caractéristique qui les modifie. Leur ordre est repris sur la fiche et dans le lanceur.</p></div><button type="button" class="dsa-close" data-action="_histDesDismiss" aria-label="Fermer">×</button></header>
+  openModal('Compétences de dés', `<section class="dsa-shell" data-mj-dialog id="dsa-shell">
+    ${adminHeading('dice', 'Compétences de dés', 'Cet ordre est repris sur la fiche et dans le lanceur de dés.', 'data-action="_histDesDismiss"')}
     <div class="dsa-tools"><div class="dsa-add"><span class="dsa-add-icon">＋</span><input id="dsa-add-input" data-input="_desAddInput" placeholder="Ajouter ou rechercher une compétence…" autocomplete="off"><span id="dsa-add-controls" class="dsa-add-controls"></span></div><div class="dsa-filters" id="dsa-filters"></div></div>
     <div class="dsa-list" id="dsa-list" aria-label="Compétences"></div>
     <footer class="dsa-footer" id="dsa-footer"></footer>

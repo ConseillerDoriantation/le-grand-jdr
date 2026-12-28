@@ -4,6 +4,32 @@ const RECURRING_PRESETS = {
   'fri-eve': { days: ['fri'], slots: ['s'] },
 };
 
+// Le résumé ne porte qu’un aperçu 48 × 36. Il indique quelles missions ont
+// une illustration et quand elle change, mais ne sert jamais de couverture.
+export function agendaMissionSummary(groups, previous) {
+  const missions = new Map();
+  for (const group of groups) {
+    const id = group?.missionId;
+    if (!id || missions.has(id)) continue;
+    const thumb = group.missionThumb;
+    const known = previous?.get(id);
+    missions.set(id, {
+      titre: group.missionTitle, acte: group.act, thumb,
+      illustration: thumb && known?.thumb === thumb ? known.illustration : null,
+    });
+  }
+  return missions;
+}
+
+// Une seule lecture, y compris si plusieurs groupes ou panneaux demandent
+// la même mission en parallèle. Ne pas conserver le récit dans l’Agenda.
+export function agendaMissionImage(mission, id, read) {
+  if (!mission?.thumb) return null;
+  return mission.illustration ??= read('story', id).then(doc => ({
+    url: doc?.imageUrl || '', hidden: doc?.visibleJoueurs === false,
+  }));
+}
+
 function cloneRecurring(recurring = {}) {
   return Object.fromEntries(
     Object.entries(recurring || {}).map(([day, slots]) => [day, { ...(slots || {}) }]),

@@ -90,24 +90,24 @@
        Les feuilles spécifiques aux pages sont chargées en lazy à la navigation
        via FEATURE_CSS dans assets/js/core/navigation.js. Garder ici uniquement
        le global et les petits composants transverses déclenchables hors route. -->
-  <link rel="stylesheet" href="./assets/css/tokens.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/base.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/auth.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/adventure.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/adventure-hub.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/layout.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/responsive.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/features.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/rich-text.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/rich-text-quill.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/quick-view.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/command-palette.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/session-center.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/chat.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/notifications.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/grimorium.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/print.css?v=20261222f">
-  <link rel="stylesheet" href="./assets/css/legal.css?v=20261222f">
+  <link rel="stylesheet" href="./assets/css/tokens.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/base.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/auth.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/adventure.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/adventure-hub.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/layout.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/responsive.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/features.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/rich-text.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/rich-text-quill.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/quick-view.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/command-palette.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/session-center.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/chat.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/notifications.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/grimorium.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/print.css?v=20261228b">
+  <link rel="stylesheet" href="./assets/css/legal.css?v=20261228b">
 </head>
 <body>
 <a href="#main-content" class="skip-link">Aller au contenu</a>
@@ -231,7 +231,7 @@
   <header class="app-header" id="workspace-bar">
     <div class="frame-path">
       <strong id="workspace-title" role="heading" aria-level="1">Tableau de bord</strong>
-      <button class="adventure-badge" id="adventure-badge" style="display:none" type="button" aria-label="Aventure courante"></button>
+      <button class="adventure-badge" id="adventure-badge" style="display:none" type="button" data-action="openAdventureSwitcher" aria-label="Aventure courante"></button>
     </div>
     <div class="header-user">
       <button type="button" class="frame-icon frame-search" data-command-palette title="Rechercher — Ctrl K" aria-label="Rechercher">
@@ -274,7 +274,7 @@
         </div>
 
         <div class="sidebar-scroll">
-          <button type="button" id="sidebar-adventure" hidden>
+          <button type="button" id="sidebar-adventure" data-action="openAdventureSwitcher" hidden>
             <span class="sidebar-adventure-art" aria-hidden="true"></span>
             <span id="sidebar-adv-name"></span>
             <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>

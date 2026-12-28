@@ -1,7 +1,8 @@
+import { mountAdminList, adminHeading } from '../../shared/admin-ui.js';
 import { isTypingTarget } from '../../shared/typing-target.js';
-import { getDocData, saveDoc, loadCollection, updateInCol } from '../../data/firestore.js';
+import { getDocData, saveDoc, loadCollection, updateInCol, getCurrentAdventureId } from '../../data/firestore.js';
 import { registerActions } from '../../core/actions.js';
-import { openModal, closeModal, closeModalDirect, setModalCloseGuard } from '../../shared/modal.js';
+import { openModal, closeModalDirect, setModalCloseGuard, clearModalCloseGuard } from '../../shared/modal.js';
 import { showNotif, notifySaveError } from '../../shared/notifications.js';
 import { loadWeaponFormats, saveWeaponFormats, normalizeWeaponTechnique, normalizeWeaponFormat } from '../../shared/weapon-formats.js';
 import { loadDamageTypes, saveDamageTypes, damageTypeEmitsLight, normalizeDamageType, invalidateDamageTypesCache, DEFAULT_RULES } from '../../shared/damage-types.js';
@@ -22,7 +23,7 @@ import { makeTechniqueEditor } from '../../shared/technique-editor.js';
 import { simulateDamageType as _dtSimulate, dtBreakEven as _dtBreakEven, DT_AFFINITIES as _DT_AFFINITIES, dtAffinityMult as _dtAffMult } from '../../shared/damage-sim.js';
 import { DEFAULT_UNARMED, isWeaponLikeItem, getMainWeapon, normalizeArmorType, getArmorTypeMeta, getArmorSetChipText, getArmorSetData, syncEquipmentAfterInventoryMutation, resolveEquippedInventoryIndices, _getBaseTraits, _getAddedTraits, _getTraits } from '../../shared/equipment-utils.js';
 import { jsonClone } from '../../shared/clone.js';
-import { textColor } from '../../shared/format.js';
+
 export { DEFAULT_UNARMED, getMainWeapon, normalizeArmorType, getArmorTypeMeta, getArmorSetChipText, getArmorSetData, syncEquipmentAfterInventoryMutation, _getBaseTraits, _getAddedTraits, _getTraits };
 
 // ══════════════════════════════════════════════
@@ -317,11 +318,12 @@ function _csRender() { _csRefresh(); _csRenderList(); _csRenderMain(); _csRender
 function _csSyncGuard() { setModalCloseGuard(() => { if (_csAsk) return true; if (_csDirty()) { _csAsk = 'close'; _csRenderFoot(); return true; } return false; }); }
 
 function _csRenderModal() {
-  openModal('', `${_WF_SPRITE}<div class="cs">
-    <header class="wf-mh"><div><h2>Styles de combat</h2><small>Détection par équipement · le premier style correspondant gagne · règles appliquées dans le VTT.</small></div><span class="wf-sp"></span><button type="button" class="wf-x" data-cs-close aria-label="Fermer">${_csIc('x')}</button></header>
-    <div class="wf-body"><nav class="wf-list" id="cs-list"></nav><div class="wf-main" id="cs-main"></div><aside class="wf-sim" id="cs-bench"></aside></div>
+  openModal('Styles de combat', `${_WF_SPRITE}<div class="cs" data-mj-dialog>
+    ${adminHeading('swords', 'Styles de combat', 'Le premier style compatible avec l’équipement s’applique sur la table.', 'data-cs-close')}
+    <div class="wf-body"><nav class="wf-list" id="cs-list"></nav><div class="mj-editor-area"><div class="wf-main" id="cs-main"></div><aside class="wf-sim" id="cs-bench"></aside></div></div>
     <footer class="wf-mf" id="cs-foot"></footer>
   </div>`);
+  mountAdminList('cs-list', 'Choisir un style', '[data-cs-sel], [data-cs-add]');
   _csRenderList(); _csRenderMain(); _csRenderBench(); _csRenderFoot();
   _csSyncGuard();
 }
@@ -762,7 +764,7 @@ function _wfMainHtml() {
   const saved = _wfSaved.find(o => o.id === f.id);
   const locked = !!saved && cnt > 0; // renommage propagé non livré → verrouillé si utilisé
   const nat = f.isMagic ? 1 : 0;
-  const natWord = _wfIsLegacy(f) ? 'OLD' : f.isMagic ? 'MAG' : 'PHY';
+  const natWord = _wfIsLegacy(f) ? 'Anc.' : f.isMagic ? 'MAG' : 'PHY';
   const color = _wfIsLegacy(f) ? 'var(--amber)' : f.isMagic ? 'var(--arcane)' : 'var(--gold)';
   const st = e.includes('name') ? ['ko', 'Donne un nom au type.']
     : e.includes('dupname') ? ['ko', 'Un autre type porte déjà ce nom.']
@@ -807,7 +809,7 @@ function _wfFootHtml() {
   const info = bad.length ? `<span class="wf-info ko">${plural(bad.length, 'type')} à corriger</span>`
     : dirty ? `<span class="wf-info"><span class="wf-dot2"></span>Modifications non enregistrées</span>`
       : '<span class="wf-info">À jour</span>';
-  return `<button type="button" class="wf-btn gh sm" data-wf-dmgtypes>⚡ Types de dégâts…</button>${info}<span class="wf-sp"></span>
+  return `<button type="button" class="wf-btn gh sm" data-wf-dmgtypes>Types de dégâts ${_wfIc('chev')}</button>${info}<span class="wf-sp"></span>
     <button type="button" class="wf-btn tx" data-wf-revert ${dirty ? '' : 'disabled'}>${_wfIc('undo')}Annuler les modifications</button>
     <button type="button" class="wf-btn pri" data-wf-save ${dirty && !bad.length ? '' : 'disabled'}>Enregistrer</button>`;
 }
@@ -827,11 +829,12 @@ function _wfSyncGuard() {
 }
 
 function _renderWeaponFormatsModal() {
-  openModal('', `${_WF_SPRITE}<div class="wf">
-    <header class="wf-mh"><div><h2>Types d’arme & techniques</h2><small>Un type par famille d’arme. Il pré-remplit la boutique et porte les techniques proposées avant le jet.</small></div><span class="wf-sp"></span><button type="button" class="wf-x" data-wf-close aria-label="Fermer">${_wfIc('x')}</button></header>
-    <div class="wf-body"><nav class="wf-list" id="wf-list"></nav><div class="wf-main" id="wf-main"></div><aside class="wf-sim" id="wf-sim"></aside></div>
+  openModal('Formats d’arme', `${_WF_SPRITE}<div class="wf" data-mj-dialog>
+    ${adminHeading('sword', 'Formats d’arme', 'Valeurs par défaut en boutique et techniques proposées avant le jet.', 'data-wf-close')}
+    <div class="wf-body"><nav class="wf-list" id="wf-list"></nav><div class="mj-editor-area"><div class="wf-main" id="wf-main"></div><aside class="wf-sim" id="wf-sim"></aside></div></div>
     <footer class="wf-mf" id="wf-foot"></footer>
   </div>`);
+  mountAdminList('wf-list', 'Choisir un format d’arme', '[data-wf-sel], [data-wf-add]');
   _wfRenderList(); _wfRenderMain(); _wfRenderSim(); _wfRenderFoot();
   _wfSyncGuard();
 }
@@ -1254,7 +1257,7 @@ function _dtSimHtml() {
 
   const fmtPct = _wfPct, fmtN = v => v.toFixed(1);
   // Tableau de comparaison
-  h += `<div class="wf-cmp" style="grid-template-columns:minmax(0,1fr) ${simK ? 'repeat(3,52px)' : 'repeat(2,64px)'}">
+  h += `<div class="wf-cmp${simK ? ' wf-cmp-tech' : ''}">
     <div class="hd">Par attaque</div><div class="hd">Neutre</div>${simK ? `<div class="hd">Type</div><div class="hd">${_esc(cur.label) || 'Tech.'}</div>` : `<div class="hd">${_esc(cur.label) || 'Type'}</div>`}
     ${_dtCmpRow('Toucher', [simN.hitPct, simT.hitPct, simK?.hitPct], fmtPct, simK)}
     ${_dtCmpRow('Critique', [simN.critPct, simT.critPct, simK?.critPct], fmtPct, simK)}
@@ -1318,7 +1321,7 @@ function _dtFootHtml() {
   const info = bad.length ? `<span class="wf-info ko">${plural(bad.length, 'type')} à corriger</span>`
     : dirty ? `<span class="wf-info"><span class="wf-dot2"></span>Modifications non enregistrées</span>`
       : '<span class="wf-info">À jour</span>';
-  return `<button type="button" class="wf-btn gh sm" data-dt-weapons>⚔️ Types d’arme…</button>${info}<span class="wf-sp"></span>
+  return `<button type="button" class="wf-btn gh sm" data-dt-weapons>Formats d’arme ${_dtIc('chev')}</button>${info}<span class="wf-sp"></span>
     <button type="button" class="wf-btn tx" data-dt-revert ${dirty ? '' : 'disabled'}>${_dtIc('undo')}Annuler les modifications</button>
     <button type="button" class="wf-btn pri" data-dt-save ${dirty && !bad.length ? '' : 'disabled'}>Enregistrer</button>`;
 }
@@ -1331,11 +1334,12 @@ function _dtRender() { _dtRenderList(); _dtRenderMain(); _dtRenderSim(); _dtRend
 function _dtSyncGuard() { setModalCloseGuard(() => { if (_dtAsk) return true; if (_dtDirty()) { _dtAsk = 'close'; _dtRenderFoot(); return true; } return false; }); }
 
 function _renderDamageTypesModal() {
-  openModal('', `${_WF_SPRITE}<div class="dt">
-    <header class="wf-mh"><div><h2>Types de dégâts</h2><small>Chaque type porte sa couleur, ses règles de combat et des techniques optionnelles, appliquées dans le VTT.</small></div><span class="wf-sp"></span><button type="button" class="wf-x" data-dt-close aria-label="Fermer">${_dtIc('x')}</button></header>
-    <div class="wf-body"><nav class="wf-list" id="dt-list"></nav><div class="wf-main" id="dt-main"></div><aside class="wf-sim" id="dt-sim"></aside></div>
+  openModal('Types de dégâts', `${_WF_SPRITE}<div class="dt" data-mj-dialog>
+    ${adminHeading('bolt', 'Types de dégâts', 'Éléments, interactions et techniques sur la table virtuelle.', 'data-dt-close')}
+    <div class="wf-body"><nav class="wf-list" id="dt-list"></nav><div class="mj-editor-area"><div class="wf-main" id="dt-main"></div><aside class="wf-sim" id="dt-sim"></aside></div></div>
     <footer class="wf-mf" id="dt-foot"></footer>
   </div>`);
+  mountAdminList('dt-list', 'Choisir un type de dégâts', '[data-dt-sel], [data-dt-add]');
   _dtRenderList(); _dtRenderMain(); _dtRenderSim(); _dtRenderFoot();
   _dtSyncGuard();
 }
@@ -1478,250 +1482,193 @@ function _dtMount() {
 // Source : world/spell_matrices · UI multi-onglets, sauvegarde explicite
 // ══════════════════════════════════════════════
 
-let _spellMatricesDraft = null; // brouillon en cours d'édition
-let _spellMatricesTab   = 'enchant';
+let _spellMatricesDraft, _matrixInitial, _matrixAdventure;
+let _matrixTypes = [], _matrixElement = '', _spellMatricesTab = 'enchant';
+let _matrixSaving = false;
+const MATRIX_TABS = {
+  enchant: 'Enchantement', affliction: 'Affliction', protectionCA: 'Protection',
+  combos: 'Combos', combo_arms: 'Armes invoquées',
+};
 
 export async function openSpellMatricesAdmin() {
+  const adventure = getCurrentAdventureId();
   const [types, matrices] = await Promise.all([loadDamageTypes(), loadSpellMatrices()]);
-  // Copie profonde pour éviter de muter le cache avant Enregistrer
-  _spellMatricesDraft = {
-    enchant:      { ...(matrices.enchant      || {}) },
-    affliction:   { ...(matrices.affliction   || {}) },
-    protectionCA: { ...(matrices.protectionCA || {}) },
-    combos:       { ...(matrices.combos       || {}) },
-    combo_arms:   { ...(matrices.combo_arms   || {}) },
-  };
+  if (adventure !== getCurrentAdventureId()) return;
+  _matrixAdventure = adventure;
+  _matrixTypes = types;
+  _matrixElement = types[0]?.id || '';
   _spellMatricesTab = 'enchant';
-  _renderSpellMatricesModal(types);
+  _matrixSaving = false;
+  // Les entrées par élément et les listes de suggestions sont imbriquées.
+  // Une copie superficielle modifierait le cache même après « Annuler ».
+  _spellMatricesDraft = jsonClone(matrices);
+  _matrixInitial = JSON.stringify(_spellMatricesDraft);
+  openModal('Matrices de sorts', `<div class="mj-matrix" data-mj-dialog>
+    ${adminHeading('layers', 'Matrices de sorts', 'Suggestions d’effets, protections et combinaisons de runes.')}
+    <div class="mx-main">
+      <nav class="mx-tabs" aria-label="Matrices">${Object.entries(MATRIX_TABS).map(([id, label]) =>
+        `<button type="button" data-action="_switchSpellMatrixTab" data-tab="${id}" aria-pressed="${id === _spellMatricesTab}">${label}</button>`).join('')}</nav>
+      <label class="mx-compact">Matrice<select data-change="_switchSpellMatrixTab">${Object.entries(MATRIX_TABS).map(([id, label]) =>
+        `<option value="${id}">${label}</option>`).join('')}</select></label>
+      <div id="mx-panel"></div>
+    </div>
+    <footer id="mx-footer"></footer>
+  </div>`);
+  setModalCloseGuard(() => {
+    if (_matrixSaving) return true;
+    if (!_matrixDirty()) return false;
+    _matrixFooter(true);
+    document.querySelector('#mx-footer [data-action="_mxResume"]')?.focus();
+    return true;
+  });
+  _renderMatrixPanel();
+  _matrixFooter();
 }
 
-function _renderSpellMatricesModal(types) {
-  const TABS = [
-    { id:'enchant',      label:'✨ Enchantement',     desc:'Effets sur les alliés (Action · 2 tours)' },
-    { id:'affliction',   label:'💀 Affliction',       desc:'Effets sur les ennemis (Action · 2 tours)'      },
-    { id:'protectionCA', label:'🛡️ Protection',       desc:'Bonus de CA et réduction de dégâts par élément' },
-    { id:'combos',       label:'🔗 Combos',           desc:'Activer / renommer les combos de runes'         },
-    { id:'combo_arms',   label:'⚔️ Armes invoquées',  desc:'Arme par élément pour le combo Enchant+Invoc'   },
-  ];
+const _matrixDirty = () => _matrixInitial !== JSON.stringify(_spellMatricesDraft);
+function _matrixFooter(ask = false) {
+  const footer = document.getElementById('mx-footer');
+  if (!footer) return;
+  const dirty = _matrixDirty();
+  footer.innerHTML = ask
+    ? `<strong>Abandonner les modifications ?</strong>
+        <button type="button" class="mx-btn" data-action="_mxResume">Continuer</button>
+        <button type="button" class="mx-btn mx-discard" data-action="_mxDiscard">Abandonner</button>`
+    : `<span role="status" class="${dirty ? 'mx-dirty' : ''}">${dirty ? 'Modifications non enregistrées' : 'Tout est enregistré'}</span>
+        <button type="button" class="mx-btn" data-action="close-modal">${dirty ? 'Annuler' : 'Fermer'}</button>
+        <button type="button" class="mx-btn primary" data-action="_saveSpellMatrices" ${!dirty || _matrixSaving ? 'disabled' : ''}>${_matrixSaving ? 'Enregistrement…' : 'Enregistrer'}</button>`;
+}
 
-  const tabBtns = TABS.map(t => {
-    const active = _spellMatricesTab === t.id;
-    return `<button type="button" data-action="_switchSpellMatrixTab" data-tab="${t.id}"
-      style="flex:1;padding:.5rem .4rem;border-radius:8px 8px 0 0;font-size:.78rem;cursor:pointer;
-        border:1px solid var(--border);border-bottom:none;
-        background:${active?'var(--bg-elevated)':'var(--surface-sunken)'};
-        color:${active?'var(--text)':'var(--text-dim)'};
-        font-weight:${active?'700':'400'};margin-bottom:-1px">${t.label}</button>`;
-  }).join('');
+function _mxType(type) {
+  return `<span class="mx-element"><i style="background-color:${_esc(type.color || 'var(--text-muted)')}"></i>${_esc(type.label)}</span>`;
+}
 
-  const currentTab = TABS.find(t => t.id === _spellMatricesTab);
-  let tabBodyHtml = '';
+function _mxProtection() {
+  return `<h3>Protection par élément</h3>
+    <p>Valeurs par rune : +2 de CA ou 2 dégâts en moins par défaut. Un coup inflige toujours au moins 1 dégât. La note apparaît sur le sort.</p>
+    <div class="mx-table">
+      <div class="mx-prot mx-columns" aria-hidden="true"><span>Élément</span><span>Bonus de CA</span><span>Réduction</span><span>Note sur le sort</span></div>
+      ${_matrixTypes.map(type => {
+        const value = _spellMatricesDraft.protectionCA[type.id] || {};
+        return `<div class="mx-prot" role="group" aria-label="${_esc(type.label)}">
+          ${_mxType(type)}
+          <label><span>Bonus de CA</span><input type="number" min="0" max="10" value="${_esc(value.mod ?? 2)}" data-input="_setSpellMatrixNumber" data-change="_setSpellMatrixNumber" data-protection="mod" data-tid="${_esc(type.id)}"></label>
+          <label><span>Réduction</span><input type="number" min="0" max="10" value="${_esc(value.reduction ?? 2)}" data-input="_setSpellMatrixNumber" data-change="_setSpellMatrixNumber" data-protection="reduction" data-tid="${_esc(type.id)}"></label>
+          <label><span>Note sur le sort</span><input placeholder="Facultatif" value="${_esc(value.note || '')}" data-input="_setSpellMatrixCANote" data-tid="${_esc(type.id)}"></label>
+        </div>`;
+      }).join('')}
+    </div>`;
+}
 
-  if (_spellMatricesTab === 'protectionCA') {
-    // Tableau : élément → mod CA + note
-    tabBodyHtml = `
-      <p style="font-size:.74rem;color:var(--text-dim);margin:.4rem 0 .6rem">
-        Bonus de CA et réduction de dégâts par rune Protection selon l'élément du noyau.
-        Valeurs par défaut : <strong>+2 CA</strong> et <strong>−2 dégâts</strong> par rune (1 dégât minimum). La note s'affiche dans la fiche du sort.
-      </p>
-      <div style="display:flex;flex-direction:column;gap:.35rem">
-        ${types.map(t => {
-          const ov  = _spellMatricesDraft.protectionCA[t.id] || {};
-          const mod = ov.mod ?? 2;
-          const red = ov.reduction ?? 2;
-          const note = ov.note || '';
-          return `<div style="display:flex;align-items:center;gap:.5rem;background:var(--bg-elevated);
-            border:1px solid var(--border);border-radius:7px;padding:.4rem .6rem">
-            <span style="min-width:120px;font-size:.85rem;color:${textColor(t.color)||'var(--text)'};font-weight:600">${t.icon||''} ${_esc(t.label)}</span>
-            <label style="display:flex;align-items:center;gap:.25rem;font-size:.72rem;color:var(--text-dim)">
-              CA /rune
-              <input type="number" min="0" max="10" step="1" value="${mod}"
-                data-change="_setSpellMatrixCAMod" data-tid="${t.id}"
-                style="width:48px;padding:.2rem;text-align:center;background:var(--surface-sunken);
-                border:1px solid var(--border);border-radius:5px;color:var(--text);font-size:.85rem">
-            </label>
-            <label style="display:flex;align-items:center;gap:.25rem;font-size:.72rem;color:var(--text-dim)" title="Dégâts retirés à chaque coup reçu, par rune Protection en mode Réduction">
-              Réd. /rune
-              <input type="number" min="0" max="10" step="1" value="${red}"
-                data-change="_setSpellMatrixRedStep" data-tid="${t.id}"
-                style="width:48px;padding:.2rem;text-align:center;background:var(--surface-sunken);
-                border:1px solid var(--border);border-radius:5px;color:var(--text);font-size:.85rem">
-            </label>
-            <input class="input-field" placeholder="Note (ex: désavantage à distance contre la cible)"
-              value="${_esc(note)}" data-input="_setSpellMatrixCANote" data-tid="${t.id}"
-              style="flex:1;font-size:.74rem;padding:.25rem .45rem">
-          </div>`;
-        }).join('')}
+function _mxCombos() {
+  const sources = {
+    drain: 'Puissance + Protection', arme_invoquee: 'Enchantement + Invocation',
+    sentinelle: 'Affliction + Invocation', canalise_persistant: 'Durée + Concentration',
+    bouclier_reactif: 'Réaction + Protection (CA)', regeneration: 'Protection + Affliction',
+    sort_suspendu: 'Concentration + Réaction', coup_chance: 'Chance + Réaction',
+  };
+  return `<h3>Combinaisons de runes</h3>
+    <p>Les combos cochés sont détectés automatiquement. Laisse le nom vide pour conserver le libellé d’origine.</p>
+    <div class="mx-table">${COMBO_IDS.map(id => {
+      const def = COMBO_DEFAULTS[id], ov = _spellMatricesDraft.combos[id] || {};
+      return `<div class="mx-combo">
+        <label><input type="checkbox" ${(ov.enabled ?? def.enabled) ? 'checked' : ''} data-change="_setSpellMatrixComboEnabled" data-id="${id}">
+        <span><b>${_esc(def.name)}</b><small>${_esc(sources[id])}</small></span></label>
+        <input aria-label="Nom personnalisé : ${_esc(def.name)}" placeholder="Nom personnalisé" value="${_esc(ov.name)}" data-input="_setSpellMatrixComboName" data-id="${id}">
       </div>`;
-  } else if (_spellMatricesTab === 'combos') {
-    // Liste des combos avec checkbox enabled + champ nom personnalisé
-    const COMBO_DESCS = {
-      drain:               'Puissance + Protection → dégâts ET soin sur le même lancer',
-      arme_invoquee:       'Enchantement + Invocation → manifeste une arme magique élémentaire (voir onglet Armes invoquées)',
-      sentinelle:          'Affliction + Invocation → sentinelle stationnaire qui afflige à l\'entrée',
-      canalise_persistant: 'Durée + Concentration → tient tant que la concentration · grâce après rupture',
-      bouclier_reactif:    'Réaction + Protection (CA) → consommé en réaction à une attaque entrante',
-    };
-    tabBodyHtml = `
-      <p style="font-size:.74rem;color:var(--text-dim);margin:.4rem 0 .6rem">
-        Active ou désactive chaque combo, et renomme-le si tu veux un libellé personnalisé.
-        Décocher un combo le retire de la détection automatique côté joueur.
-      </p>
-      <div style="display:flex;flex-direction:column;gap:.4rem">
-        ${COMBO_IDS.map(id => {
-          const def = COMBO_DEFAULTS[id] || { enabled: true, name: id };
-          const ov  = _spellMatricesDraft.combos[id] || {};
-          const enabled = ov.enabled !== undefined ? !!ov.enabled : def.enabled;
-          return `<div style="display:flex;align-items:center;gap:.55rem;background:var(--bg-elevated);
-            border:1px solid var(--border);border-radius:8px;padding:.5rem .7rem">
-            <label style="display:flex;align-items:center;gap:.35rem;cursor:pointer;font-size:.78rem">
-              <input type="checkbox" ${enabled?'checked':''}
-                data-change="_setSpellMatrixComboEnabled" data-id="${id}">
-              <span style="color:${enabled?'var(--text)':'var(--text-dim)'};font-weight:${enabled?'700':'400'}">${def.name}</span>
-            </label>
-            <input class="input-field" placeholder="Nom personnalisé (vide = ${_esc(def.name)})"
-              value="${_esc(ov.name||'')}"
-              data-input="_setSpellMatrixComboName" data-id="${id}"
-              style="flex:1;font-size:.74rem;padding:.25rem .45rem">
-            <span style="font-size:.66rem;color:var(--text-dim);font-style:italic;min-width:50%;text-align:right">${COMBO_DESCS[id] || ''}</span>
-          </div>`;
-        }).join('')}
-      </div>`;
-  } else if (_spellMatricesTab === 'combo_arms') {
-    // Matrice : élément → arme invoquée (nom, dégâts, stat, portée, note)
-    const statOpts = [
-      { v:'force',        l:'Force'        },
-      { v:'dexterite',    l:'Dextérité'    },
-      { v:'intelligence', l:'Intelligence' },
-      { v:'constitution', l:'Constitution' },
-      { v:'sagesse',      l:'Sagesse'      },
-      { v:'charisme',     l:'Charisme'     },
-    ];
-    tabBodyHtml = `
-      <p style="font-size:.74rem;color:var(--text-dim);margin:.4rem 0 .6rem">
-        Définit l'arme manifestée pour chaque élément quand le combo
-        <strong>Enchantement + Invocation</strong> est actif. Laisse vide pour utiliser le fallback générique 1d8.
-      </p>
-      <div style="display:flex;flex-direction:column;gap:.55rem;max-height:55vh;overflow-y:auto;padding-right:.3rem">
-        ${types.map(t => {
-          const a = _spellMatricesDraft.combo_arms[t.id] || {};
-          return `<div style="background:var(--bg-elevated);border:1px solid var(--border);
-            border-radius:8px;padding:.5rem .7rem">
-            <div style="font-size:.85rem;color:${textColor(t.color)||'var(--text)'};font-weight:700;margin-bottom:.4rem">
-              ${t.icon||''} ${_esc(t.label)}
-            </div>
-            <div style="display:grid;grid-template-columns:1.4fr .9fr 1fr 1fr .6fr 1.6fr;gap:.35rem;align-items:end">
-              <label style="display:flex;flex-direction:column;gap:.1rem">
-                <span style="font-size:.66rem;color:var(--text-dim);font-weight:600">Arme</span>
-                <input class="input-field" placeholder="ex : Épée flottante"
-                  value="${_esc(a.weapon||'')}"
-                  data-input="_setSpellMatrixArm" data-tid="${t.id}" data-arm="weapon"
-                  style="font-size:.76rem;padding:.25rem .4rem">
-              </label>
-              <label style="display:flex;flex-direction:column;gap:.1rem">
-                <span style="font-size:.66rem;color:var(--text-dim);font-weight:600">Dégâts</span>
-                <input class="input-field" placeholder="ex : 1d8 +2"
-                  value="${_esc(a.degats||'')}"
-                  data-input="_setSpellMatrixArm" data-tid="${t.id}" data-arm="degats"
-                  style="font-size:.76rem;padding:.25rem .4rem">
-              </label>
-              <label style="display:flex;flex-direction:column;gap:.1rem">
-                <span style="font-size:.66rem;color:var(--text-dim);font-weight:600">Stat Toucher</span>
-                <select class="input-field"
-                  data-change="_setSpellMatrixArm" data-tid="${t.id}" data-arm="statToucher"
-                  style="font-size:.74rem;padding:.25rem .4rem">
-                  ${statOpts.map(o => `<option value="${o.v}" ${(a.statToucher||a.stat||'force')===o.v?'selected':''}>${o.l}</option>`).join('')}
-                </select>
-              </label>
-              <label style="display:flex;flex-direction:column;gap:.1rem">
-                <span style="font-size:.66rem;color:var(--text-dim);font-weight:600">Stat Dégâts</span>
-                <select class="input-field"
-                  data-change="_setSpellMatrixArm" data-tid="${t.id}" data-arm="statDegats"
-                  style="font-size:.74rem;padding:.25rem .4rem">
-                  ${statOpts.map(o => `<option value="${o.v}" ${(a.statDegats||a.stat||'force')===o.v?'selected':''}>${o.l}</option>`).join('')}
-                </select>
-              </label>
-              <label style="display:flex;flex-direction:column;gap:.1rem">
-                <span style="font-size:.66rem;color:var(--text-dim);font-weight:600">Portée (m)</span>
-                <input type="number" min="1" max="30" placeholder="1"
-                  value="${a.portee||''}"
-                  data-input="_setSpellMatrixArm" data-tid="${t.id}" data-arm="portee"
-                  style="font-size:.76rem;padding:.25rem .4rem;background:var(--surface-sunken);
-                  border:1px solid var(--border);border-radius:5px;color:var(--text);text-align:center">
-              </label>
-              <label style="display:flex;flex-direction:column;gap:.1rem">
-                <span style="font-size:.66rem;color:var(--text-dim);font-weight:600">Note (propriétés)</span>
-                <input class="input-field" placeholder="ex : Action Bonus chaque tour…"
-                  value="${_esc(a.note||'')}"
-                  data-input="_setSpellMatrixArm" data-tid="${t.id}" data-arm="note"
-                  style="font-size:.74rem;padding:.25rem .4rem">
-              </label>
-            </div>
-          </div>`;
-        }).join('')}
-      </div>`;
-  } else {
-    // Tableau (élément × slot) → liste d'effets (1 effet par ligne)
-    const catKey = _spellMatricesTab;
-    const placeholderEx = catKey === 'enchant'
-      ? 'Vision nocturne\nŒil de l\'aigle (+perception)\nHalo guidant (+influence)'
-      : 'Cécité (JS Sa)\nÉblouissement (désavantage)\nIllusion sensorielle';
-    tabBodyHtml = `
-      <p style="font-size:.74rem;color:var(--text-dim);margin:.4rem 0 .6rem">
-        Pour chaque <strong>(élément × slot)</strong>, liste les effets thématiques possibles.
-        <strong>Un effet par ligne</strong> — le joueur pourra piocher dans cette liste ou écrire le sien.
-        Vide = pas de suggestion pour cette combinaison.
-      </p>
-      <div style="display:flex;flex-direction:column;gap:.55rem;max-height:55vh;overflow-y:auto;padding-right:.3rem">
-        ${types.map(t => {
-          const row = _spellMatricesDraft[catKey][t.id] || {};
-          return `<div style="background:var(--bg-elevated);border:1px solid var(--border);
-            border-radius:8px;padding:.5rem .7rem">
-            <div style="font-size:.85rem;color:${textColor(t.color)||'var(--text)'};font-weight:700;margin-bottom:.4rem">
-              ${t.icon||''} ${_esc(t.label)}
-            </div>
-            <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:.35rem">
-              ${SPELL_SLOTS.map(slot => {
-                const raw = row[slot];
-                // Normalisation : array OU string legacy → lignes séparées par \n
-                const txt = Array.isArray(raw) ? raw.join('\n') : (raw || '');
-                const count = Array.isArray(raw) ? raw.length : (raw ? 1 : 0);
-                const badge = count > 1
-                  ? `<span style="font-size:.6rem;background:rgba(212,165,68,.18);color:var(--gold);border:1px solid rgba(212,165,68,.32);padding:1px 5px;border-radius:99px;font-weight:700">${count}</span>`
-                  : '';
-                return `<label style="display:flex;flex-direction:column;gap:.15rem">
-                  <span style="font-size:.7rem;color:var(--text-dim);font-weight:600;display:flex;align-items:center;gap:.3rem">${SLOT_LABELS[slot]} ${badge}</span>
-                  <textarea class="input-field" rows="3" placeholder="${_esc(placeholderEx)}"
-                    data-input="_setSpellMatrixEffect" data-cat-key="${catKey}" data-tid="${t.id}" data-slot="${slot}"
-                    style="font-size:.74rem;padding:.3rem .45rem;font-family:inherit;resize:vertical;min-height:60px">${_esc(txt)}</textarea>
-                </label>`;
-              }).join('')}
-            </div>
-          </div>`;
-        }).join('')}
-      </div>`;
+    }).join('')}</div>`;
+}
+
+function _mxWeapon(type) {
+  const a = _spellMatricesDraft.combo_arms[type.id] || {};
+  const stats = { force: 'Force', dexterite: 'Dextérité', intelligence: 'Intelligence', constitution: 'Constitution', sagesse: 'Sagesse', charisme: 'Charisme' };
+  const id = _esc(type.id);
+  const field = (key, label, placeholder) => `<label>${label}
+    <input ${key === 'portee' ? 'type="number" min="1" max="30" data-input="_setSpellMatrixNumber" data-change="_setSpellMatrixNumber"' : 'data-input="_setSpellMatrixArm"'} placeholder="${placeholder}" value="${_esc(a[key])}" data-tid="${id}" data-arm="${key}"></label>`;
+  const stat = (key, label) => `<label>${label}
+    <select data-change="_setSpellMatrixArm" data-tid="${id}" data-arm="${key}">
+      ${Object.entries(stats).map(([v,l]) => `<option value="${v}" ${(a[key] || a.stat || 'force') === v ? 'selected' : ''}>${l}</option>`).join('')}
+    </select></label>`;
+  return `<p>Arme du combo Enchantement + Invocation. Sans réglage, l’arme générique inflige 1d8 dégâts.</p>
+    <div class="mx-fields">
+      ${field('weapon', 'Nom de l’arme', 'Épée flottante')}
+      ${field('degats', 'Dégâts', '1d8 + 2')}
+      ${stat('statToucher', 'Caractéristique de toucher')}
+      ${stat('statDegats', 'Caractéristique de dégâts')}
+      ${field('portee', 'Portée (m)', '1')}
+      ${field('note', 'Propriétés', 'Action bonus à chaque tour…')}
+    </div>`;
+}
+
+function _mxSuggestions(type) {
+  const enchant = _spellMatricesTab === 'enchant';
+  const values = _spellMatricesDraft[_spellMatricesTab][type.id] || {};
+  return `<p>${enchant ? 'Effets sur les alliés' : 'Effets sur les ennemis'}. Une suggestion par ligne. Le joueur peut aussi écrire son propre effet.</p>
+    <div class="mx-fields">
+      ${SPELL_SLOTS.map(slot => {
+        const raw = values[slot];
+        const value = Array.isArray(raw) ? raw.join('\n') : (raw || '');
+        return `<label>${_esc(SLOT_LABELS[slot].split(' ').slice(1).join(' '))}
+          <textarea rows="4" placeholder="${enchant ? 'Ex. : Vision nocturne' : 'Ex. : Éblouissement'}" data-input="_setSpellMatrixEffect"
+            data-cat-key="${_spellMatricesTab}" data-tid="${_esc(type.id)}" data-slot="${slot}">${_esc(value)}</textarea>
+        </label>`;
+      }).join('')}
+    </div>`;
+}
+
+function _renderMatrixPanel() {
+  const panel = document.getElementById('mx-panel');
+  if (!panel) return;
+  if (_spellMatricesTab === 'protectionCA' || _spellMatricesTab === 'combos') {
+    panel.innerHTML = `<section class="mx-content">${_spellMatricesTab === 'combos' ? _mxCombos() : _mxProtection()}</section>`;
+    return;
   }
+  panel.innerHTML = `<nav class="mx-rail" aria-label="Éléments">
+    <strong>Éléments</strong>
+    ${_matrixTypes.map(type => `<button type="button" data-action="_mxElement" data-tid="${_esc(type.id)}" aria-pressed="${_matrixElement === type.id}">
+      ${_mxType(type)}<small></small></button>`).join('')}
+    </nav>
+    <div class="mx-edit">
+      <label class="mx-compact">Élément<select data-change="_mxElement">${_matrixTypes.map(type => `<option value="${_esc(type.id)}" ${type.id === _matrixElement ? 'selected' : ''}>${_esc(type.label)}</option>`).join('')}</select></label>
+      <section class="mx-content" id="mx-detail"></section>
+    </div>`;
+  _showMatrixElement(_matrixElement);
+  document.querySelectorAll('.mx-rail button').forEach(_matrixCount);
+  document.querySelector('.mx-rail [aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
+}
 
-  openModal('🔮 Matrices de sorts', `
-    <p style="font-size:.78rem;color:var(--text-dim);margin-bottom:.6rem">
-      ${currentTab.desc}<br>
-      <em style="font-size:.7rem">Les effets remplis ici sont proposés aux joueurs sous forme de suggestion cliquable.
-      Ils restent libres de saisir leur propre effet.</em>
-    </p>
-    <div style="display:flex;gap:.15rem;margin-bottom:0">${tabBtns}</div>
-    <div style="background:var(--bg-elevated);border:1px solid var(--border);border-radius:0 8px 8px 8px;padding:.7rem">
-      ${tabBodyHtml}
-    </div>
-    <div style="display:flex;gap:.4rem;margin-top:.7rem">
-      <button type="button" class="btn btn-outline btn-sm" style="flex:1" data-action="close-modal">Annuler</button>
-      <button type="button" class="btn btn-gold btn-sm"    style="flex:2" data-action="_saveSpellMatrices">💾 Enregistrer les matrices</button>
-    </div>
-  `);
+function _matrixCount(btn) {
+  const entry = _spellMatricesDraft[_spellMatricesTab][btn.dataset.tid] || {};
+  const count = Object.values(entry).reduce((n, value) => n + (Array.isArray(value) ? value.length : Number(!!value)), 0);
+  btn.querySelector('small').textContent = _spellMatricesTab === 'combo_arms' ? (count ? 'Définie' : '') : count || '';
+}
+
+function _showMatrixElement(id) {
+  const type = _matrixTypes.find(t => t.id === id);
+  const el = document.getElementById('mx-detail');
+  if (!el) return;
+  if (!type) { el.textContent = 'Aucun type de dégâts disponible.'; return; }
+  _matrixElement = id;
+  document.querySelectorAll('.mx-rail button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tid === id));
+  document.querySelector('.mx-edit select').value = id;
+  el.innerHTML = `<h3>${_mxType(type)}</h3>${_spellMatricesTab === 'combo_arms' ? _mxWeapon(type) : _mxSuggestions(type)}`;
+  el.scrollTop = 0;
 }
 
 function _switchSpellMatrixTab(tab) {
+  if (!Object.hasOwn(MATRIX_TABS, tab) || tab === _spellMatricesTab) return;
   _spellMatricesTab = tab;
-  loadDamageTypes().then(types => _renderSpellMatricesModal(types));
+  document.querySelectorAll('.mx-tabs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === tab));
+  document.querySelector('.mx-main > label select').value = tab;
+  _renderMatrixPanel();
+}
+
+function _matrixEdit(change) {
+  const dirty = _matrixDirty();
+  change();
+  const current = document.querySelector('.mx-rail [aria-pressed=true]');
+  if (current) _matrixCount(current);
+  if (dirty !== _matrixDirty() || document.querySelector('#mx-footer .mx-discard')) _matrixFooter();
 }
 
 function _setSpellMatrixEffect(catKey, elementId, slot, value) {
@@ -1744,18 +1691,22 @@ function _setSpellMatrixEffect(catKey, elementId, slot, value) {
   }
 }
 
-function _setSpellMatrixCAMod(elementId, val) {
-  const n = parseInt(val);
-  if (!Number.isFinite(n)) return;
-  if (!_spellMatricesDraft.protectionCA[elementId]) _spellMatricesDraft.protectionCA[elementId] = {};
-  _spellMatricesDraft.protectionCA[elementId].mod = Math.max(0, Math.min(10, n));
-}
-
-function _setSpellMatrixRedStep(elementId, val) {
-  const n = parseInt(val);
-  if (!Number.isFinite(n)) return;
-  if (!_spellMatricesDraft.protectionCA[elementId]) _spellMatricesDraft.protectionCA[elementId] = {};
-  _spellMatricesDraft.protectionCA[elementId].reduction = Math.max(0, Math.min(10, n));
+// Activer « Enregistrer » dès la saisie sans remplacer le champ actif.
+// À la sortie, le nombre affiché doit être celui que le MJ va enregistrer.
+function _setSpellMatrixNumber(el, event) {
+  const { tid, protection } = el.dataset;
+  const n = el.valueAsNumber;
+  const value = Number.isFinite(n)
+    ? Math.max(Number(el.min), Math.min(Number(el.max), Math.trunc(n)))
+    : protection ? 2 : '';
+  if (event.type === 'change') el.value = value;
+  _matrixEdit(() => {
+    if (!protection) return _setSpellMatrixArm(tid, 'portee', value);
+    const entry = _spellMatricesDraft.protectionCA[tid] ||= {};
+    if (value === 2) delete entry[protection];
+    else entry[protection] = value;
+    if (!Object.keys(entry).length) delete _spellMatricesDraft.protectionCA[tid];
+  });
 }
 
 function _setSpellMatrixCANote(elementId, val) {
@@ -1780,7 +1731,6 @@ function _setSpellMatrixComboEnabled(comboId, enabled) {
   if (def && e.enabled === def.enabled && !(e.name && e.name.trim())) {
     delete _spellMatricesDraft.combos[comboId];
   }
-  loadDamageTypes().then(types => _renderSpellMatricesModal(types));
 }
 
 function _setSpellMatrixComboName(comboId, val) {
@@ -1808,11 +1758,29 @@ function _setSpellMatrixArm(elementId, key, val) {
 }
 
 async function _saveSpellMatrices() {
+  const main = document.querySelector('.mj-matrix .mx-main');
+  if (!main || _matrixSaving || !_matrixDirty()) return;
+  if (_matrixAdventure !== getCurrentAdventureId()) {
+    showNotif('L’aventure a changé. Rouvre les matrices de sorts.', 'error');
+    return;
+  }
+  main.inert = true;
+  _matrixSaving = true;
+  _matrixFooter();
   try {
     await saveSpellMatrices(_spellMatricesDraft);
-    closeModal();
+    if (!main.isConnected) return;
+    clearModalCloseGuard();
+    closeModalDirect();
     showNotif('Matrices de sorts enregistrées.', 'success');
   } catch (e) { notifySaveError(e); }
+  finally {
+    if (main.isConnected) {
+      main.inert = false;
+      _matrixSaving = false;
+      _matrixFooter();
+    }
+  }
 }
 
 
@@ -1880,13 +1848,12 @@ export function getWeaponDegatsParts(c, item = {}, fallbackKey = 'force') {
 }
 
 registerActions({
-  _setSpellMatrixCAMod:        (el) => _setSpellMatrixCAMod(el.dataset.tid, el.value),
-  _setSpellMatrixRedStep:      (el) => _setSpellMatrixRedStep(el.dataset.tid, el.value),
-  _setSpellMatrixCANote:       (el) => _setSpellMatrixCANote(el.dataset.tid, el.value),
-  _setSpellMatrixComboEnabled: (el) => _setSpellMatrixComboEnabled(el.dataset.id, el.checked),
-  _setSpellMatrixComboName:    (el) => _setSpellMatrixComboName(el.dataset.id, el.value),
-  _setSpellMatrixArm:          (el) => _setSpellMatrixArm(el.dataset.tid, el.dataset.arm, el.value),
-  _setSpellMatrixEffect:       (el) => _setSpellMatrixEffect(el.dataset.catKey, el.dataset.tid, el.dataset.slot, el.value),
+  _setSpellMatrixNumber,
+  _setSpellMatrixCANote:       (el) => _matrixEdit(() => _setSpellMatrixCANote(el.dataset.tid, el.value)),
+  _setSpellMatrixComboEnabled: (el) => _matrixEdit(() => _setSpellMatrixComboEnabled(el.dataset.id, el.checked)),
+  _setSpellMatrixComboName:    (el) => _matrixEdit(() => _setSpellMatrixComboName(el.dataset.id, el.value)),
+  _setSpellMatrixArm:          (el) => _matrixEdit(() => _setSpellMatrixArm(el.dataset.tid, el.dataset.arm, el.value)),
+  _setSpellMatrixEffect:       (el) => _matrixEdit(() => _setSpellMatrixEffect(el.dataset.catKey, el.dataset.tid, el.dataset.slot, el.value)),
   _removeParent:            (btn) => btn.parentElement?.remove(),
   openCombatStylesAdmin:    ()    => openCombatStylesAdmin(),
   openWeaponFormatsAdmin:   ()    => openWeaponFormatsAdmin(),
@@ -1896,6 +1863,9 @@ registerActions({
   openEquipmentSlotsAdmin:  ()    => openEquipmentSlotsAdmin(),
   openArmorSetsAdmin:       ()    => openArmorSetsAdmin(),
   openSpellSystemAdmin:     ()    => openSpellSystemAdmin(),
-  _switchSpellMatrixTab:    (btn) => _switchSpellMatrixTab(btn.dataset.tab),
+  _switchSpellMatrixTab: btn => _switchSpellMatrixTab(btn.dataset.tab || btn.value),
+  _mxElement: btn => _showMatrixElement(btn.dataset.tid || btn.value),
+  _mxResume: () => _matrixFooter(),
+  _mxDiscard: () => { clearModalCloseGuard(); closeModalDirect(); },
   _saveSpellMatrices:       ()    => _saveSpellMatrices(),
 });

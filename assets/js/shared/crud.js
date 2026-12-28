@@ -2,7 +2,7 @@
 // SHARED / CRUD.JS — Helpers pour les opérations CRUD récurrentes
 // ══════════════════════════════════════════════════════════════════════════════
 import { confirmModal } from './modal.js';
-import { updateInCol, addToCol, deleteFromCol, saveDoc } from '../data/firestore.js';
+import { updateInCol, addToCol, deleteFromCol, saveDoc, getCurrentAdventureId } from '../data/firestore.js';
 import { notifySaveError, showNotif } from './notifications.js';
 import { jsonClone } from './clone.js';
 
@@ -15,8 +15,31 @@ export async function confirmDelete(col, id, message, opts = {}) {
   const { snapshot = null, onRestore = null, successMessage = 'Élément supprimé.', confirmed = false, ...modalOpts } = opts;
   // `confirmed` sert aux interfaces qui portent déjà une confirmation explicite
   // dans leur propre pied de page (sans perdre pour autant l'undo commun).
+  const recover = col === 'story' || col === 'shop';
+  const adventure = recover && getCurrentAdventureId();
+  if (recover) message += (col === 'story'
+    ? ' Les groupes liés seront conservés.'
+    : ' Les exemplaires des joueurs resteront dans leurs inventaires.') +
+    ' Récupérable 7 jours dans la corbeille de ce navigateur.';
   if (!confirmed && !await confirmModal(message, modalOpts)) return false;
   try {
+    if (recover) {
+      const { trashRecord, recoverEntry } = await import('./recovery.js');
+      if (!adventure || getCurrentAdventureId() !== adventure) {
+        showNotif('L’aventure a changé. Suppression annulée.', 'info');
+        return false;
+      }
+      const entry = await trashRecord(col,id);
+      showNotif(successMessage, 'success', {
+        duration:7000,
+        action:{ label:'↶ Annuler', onClick:async () => {
+          const {data} = await recoverEntry(entry);
+          await onRestore?.({ ...data,id });
+          showNotif('Suppression annulée.', 'success');
+        }},
+      });
+      return true;
+    }
     await deleteFromCol(col, id);
     if (snapshot) {
       const restoreData = typeof structuredClone === 'function'

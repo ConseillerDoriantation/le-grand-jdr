@@ -6,6 +6,8 @@ import {
   hasTokenControl,
   isCharacterGrantedToUid,
   invocableCharacterTokens,
+  charactersWithoutPawn,
+  requestedPawn,
   resolveCharacterControlToken,
   resolveControlledTokenId,
   resolveTokenCharacter,
@@ -15,6 +17,23 @@ import {
   resolveVttRollActor,
   VTT_ROLL_WITHOUT_TOKEN,
 } from '../assets/js/features/vtt/vtt-token-control.js';
+
+test('demande de pion : propriétaire, délégation, scène, réserve et demandes expirées', () => {
+  const chars = {
+    p:{id:'p',nom:'Ada',uid:'a'}, q:{id:'q',uid:'b',controlDelegates:['a']}, r:{id:'r',uid:'b'},
+  };
+  const entries = {reserve:{data:{id:'reserve',type:'player',characterId:'p',pageId:''}}};
+  assert.deepEqual(charactersWithoutPawn(chars,entries,'a','page'),[chars.q]);
+  const now = 1200000;
+  const message = {type:'chat',authorId:'a',placementRequest:{pageId:'page',charId:'q'},createdAt:{toMillis:()=>now}};
+  assert.equal(requestedPawn(message,chars,entries,'page',now),chars.q);
+  assert.equal(requestedPawn(message,chars,entries,'autre',now),null);
+  assert.equal(requestedPawn(message,chars,entries,'page',now+16*60000),null);
+  assert.equal(requestedPawn({...message,authorId:'x'},chars,entries,'page',now),null);
+  assert.equal(requestedPawn(message,chars,{t:{characterId:'q',pageId:'page'}},'page',now),null);
+  chars.q.controlDelegates = [];
+  assert.equal(requestedPawn(message,chars,entries,'page',now),null);
+});
 
 test('La régie distingue le propriétaire du relais actif, même hors ligne', () => {
 test('la réserve reconnaît le relais en ligne sans confondre délégation et relais', () => {

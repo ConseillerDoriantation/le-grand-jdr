@@ -6,11 +6,12 @@ import { initAuth } from './core/auth.js';
 
 import { initEventDelegation, navigate } from './core/navigation.js';
 import { registerActions } from './core/actions.js';
+import { expireRecovery } from './shared/recovery-store.js';
 
-import { closeModal, closeModalDirect } from './shared/modal.js';
+import { closeModalDirect } from './shared/modal.js';
 
 import './shared/notifications.js';
-import { openAdventureSwitcher }  from './core/layout.js';
+import { openAdventureSwitcher, closeAdventureSwitcher } from './core/layout.js';
 import { initTheme, toggleTheme } from './shared/theme.js';
 import { initGlobalQol } from './shared/global-qol.js';
 import { initPointerDrag } from './shared/pointer-drag.js';
@@ -57,9 +58,11 @@ async function openQuickView(id, list) {
 }
 
 // Actions globales déléguées (boutons statiques d'index.html / layout)
+expireRecovery().catch(error => console.warn('[corbeille] nettoyage différé',error));
 registerActions({
+  openRecovery: () => import('./shared/recovery.js').then(m => m.openRecovery()),
   'toggle-theme': () => toggleTheme(),
-  openAdventureSwitcher: () => openAdventureSwitcher(),
+  openAdventureSwitcher,
   openCreateAdventureModal: () => openCreateAdventureModal(),
   createDemoAdventure: () => createDemoAdventure(),
   pickAdventure: (btn) => pickAdventure(btn.dataset.id),
@@ -67,9 +70,8 @@ registerActions({
   declineInvitation: (btn) => declineAdventureInvitation(btn.dataset.id),
   acceptLinkInvitation: () => acceptLinkInvitation(),
   declineLinkInvitation: () => declineLinkInvitation(),
-  _advSwitchPick: (btn) => { closeModal(); return pickAdventure(btn.dataset.id); },
-  _advSwitchAll: () => { closeModal(); return navigate('aventures'); },
-  _layoutCloseModal: () => closeModal(),
+  _advSwitchPick: (btn) => { closeAdventureSwitcher(); return pickAdventure(btn.dataset.id); },
+  _advSwitchAll: () => { closeAdventureSwitcher(); return navigate('aventures'); },
   _openQuickView: (btn) => openQuickView(btn.dataset.id, btn.dataset.list?.split(',').filter(Boolean)),
   cloudinaryConfig: () => openCloudinaryConfigModal(),
 });

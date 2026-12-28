@@ -45,6 +45,7 @@ import {
 import { achievementDiscussionCollection, isAchievementDiscussionCollection } from '../shared/achievement-discussion.js';
 import { planQuestCharacterCleanup } from '../shared/character-removal.js';
 import { STATE } from '../core/state.js';
+import { characterHistoryPatch, tracksCharacterChange } from '../shared/character-history.js';
 import { showNotif as notify } from '../shared/notifications.js';
 import { randomId } from '../shared/ids.js';
 import { jsonClone } from '../shared/clone.js';
@@ -542,6 +543,9 @@ function _primeCol(col) {
           if (entry.onFullData && !snap.metadata.fromCache) entry.onFullData();
           return;
         }
+        // Les modèles de fiche sont souvent modifiés avant updateInCol.
+        // Garder le snapshot d'origine, immuable, sans relire la collection.
+        if (col === 'characters') entry.characterDocs = new Map(snap.docs.map(d => [d.id,d]));
         entry.data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
         entry.firstReceived = true;
         _notify(entry.data, false, recovering);          // updates live à chaque snapshot fiable
@@ -1071,6 +1075,15 @@ export function getCachedCollection(col) {
   return _cacheGet(`${path}:all`);
 }
 
+// Lecture opportuniste : ne démarre pas le flux d'une page que le joueur
+// n'a pas ouverte (notamment l'agenda depuis la table).
+export function getCachedDocData(col, id) {
+  const key = `${_colPath(col)}:${id}`;
+  const live = _liveDocs.get(key);
+  if (live && !live.failed && live.firstReceived) return live.data;
+  return _cacheGet(key);
+}
+
 // ── Backup complet d'une campagne ─────────────────────────────────────────────
 // Liste EXPLICITE des sous-collections DURABLES à sauvegarder. Le SDK client ne
 // peut pas énumérer les sous-collections d'un document → en ajouter une nouvelle
@@ -1547,6 +1560,17 @@ export async function addToCol(col, data, { silent = false } = {}) {
 
 export async function updateInCol(col, id, data) {
   const path = _colPath(col);
+  if (col === 'characters' && tracksCharacterChange(data) && !_hasFieldSentinel(data)) {
+    try {
+      const before = _liveCollections.get(path)?.characterDocs?.get(id)?.data();
+      const uid = STATE.user?.uid;
+      if (before && uid && (STATE.isAdmin || before.uid === uid || before.controlDelegates?.includes(uid))) {
+        data = characterHistoryPatch(before,data);
+      }
+    } catch (error) {
+      console.warn('[parcours] modification non journalisée',error);
+    }
+  }
   return _trackWrite(`${path}/${id}`, async () => {
     try {
       await updateDoc(doc(db, path, id), data);
@@ -1819,6 +1843,49 @@ export async function readAdventureCleanupRecords(adventureId, col, { id, filter
 }
 
 export const cleanupDeleteField = () => deleteField();
+
+// Lecture uniquement à la demande de restauration. Le test d'absence et
+// l'écriture se font dans la même transaction, y compris si deux onglets
+// essaient de restaurer la même fiche.
+export async function restoreAdventureRecords(adventureId, uid, tasks, changeFor) {
+  const check = () => {
+    if (!adventureId || _adventureId !== adventureId || !uid || STATE.user?.uid !== uid) {
+      throw new Error('Le compte ou l’aventure active a changé.');
+    }
+  };
+  check();
+  if (!tasks?.length || tasks.length > 500) throw new Error('Lot de restauration incorrect.');
+  const refs = tasks.map(({col,id}) => {
+    if (!/^[a-zA-Z_]+$/.test(col) || typeof id !== 'string' || !id || id.includes('/')) throw new Error('Référence invalide.');
+    return doc(db, `adventures/${adventureId}/${col}`, id);
+  });
+  return _trackWrite('Restauration', async () => {
+    const changes = await runTransaction(db, async tx => {
+      check();
+      const docs = await Promise.all(refs.map(ref => tx.get(ref)));
+      check();
+      const updates = docs.map((snap,i) => changeFor(
+        _reviveTimestamps(tasks[i]), snap.exists() ? snap.data() : null, i, deleteField(),
+      ));
+      if (!updates[0]) throw new Error('Impossible de restaurer cette fiche.');
+      updates.forEach((op,i) => {
+        if (!op) return;
+        if (op.type === 'create' && !docs[i].exists()) tx.set(refs[i],op.data);
+        else if (op.type === 'update' && docs[i].exists()) tx.update(refs[i],op.data);
+        else throw new Error('Restauration interrompue : les données ont changé.');
+      });
+      return updates;
+    });
+    changes.forEach((op,i) => {
+      if (!op) return;
+      const {col,id} = tasks[i], path = `adventures/${adventureId}/${col}`;
+      if (op.type === 'create') _cachePatchReplace(path,id,op.data);
+      else if (Object.keys(op.data).some(key => key.includes('.'))) _cacheForgetDoc(path,id);
+      else _cachePatchUpdate(path,id,op.data);
+    });
+    return changes;
+  });
+}
 
 // Un seul commit : aucun nettoyage de références ne peut aboutir si la
 // suppression de la fiche (ou une autre écriture du lot) est refusée.

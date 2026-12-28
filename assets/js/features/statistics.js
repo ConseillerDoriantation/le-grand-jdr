@@ -4,11 +4,13 @@
 // ══════════════════════════════════════════════════════════════════════════════
 import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
-import { loadChars, loadCollection, loadCollectionAfter, getCachedCollection, getDocData, getDocDataSilent, replaceDoc, saveDoc, deleteFieldValue, claimDocumentLease, clearDocumentLease } from '../data/firestore.js';
+import { loadChars, loadCollection, loadCollectionAfter, getCachedCollection, getDocData, getDocDataSilent, replaceDoc, saveDoc, deleteFieldValue, claimDocumentLease, clearDocumentLease, mutateInCol } from '../data/firestore.js';
+import { statsSessionGroups, reviseSessionGroups, aggregateSessionBuckets } from '../shared/stats-session-groups.js';
+import { openSessionMerge } from './stats-session-merge.js';
 import { _esc, _norm, loadingHtml, plural } from '../shared/html.js';
 import { localDayKey } from '../shared/format.js';
 import { loadStats, peekStats, resetStats, deleteCharStats, deleteCharDateStats, deleteDateStats, deleteMissionStats, correctDateCombatStats, setSessionMission } from '../shared/stats.js';
-import { statsPeriod, rollFamilies, sumRollSamples, aggregateSkillAverages, aggregateVttRollDetails, combatAverages, mergeTrackedCombatStats, mergeTrackedSkillStats, mergeVttRollDetails, normalizeSkillStats, skillCounters, topStatTies, vttLogDateKey, vttLogTimeMs } from '../shared/stats-analysis.js';
+import { statsPeriod, rollFamilies, sumRollSamples, aggregateSkillAverages, aggregateVttRollDetails, combatAverages, mergeTrackedCombatStats, mergeTrackedSkillStats, mergeVttRollDetails, normalizeSkillStats, topStatTies, vttLogDateKey, vttLogTimeMs } from '../shared/stats-analysis.js';
 import { calibrateReferences, mvpCandidates, scoreMvpView } from '../shared/stats-mvp.js';
 import { changeMvpDetail, filterMvpBoard, mvpPanel, mvpSelection, revealMission, toggleMvpTool } from './stats-mvp-panel.js';
 import { reconcileHitRecords, statsBalance, statsInsights, statsRecords, statsSessionTotal, statsSpotlight, suggestStatsSessionLink, withIds } from '../shared/stats-insights.js';
@@ -46,6 +48,16 @@ let _statsHiddenAwards = new Set();    // distinctions masquées localement par 
 let _statsMvpOverrides = {};           // { scopeKey: charId } — MVP désigné à la main par le MJ (settings/mvpOverrides)
 let _statsScopeRows = [];              // participants de la vue courante (pour le sélecteur de MVP manuel)
 let _statsHiddenChars = new Set();     // charIds masqués des stats par le MJ (settings/statsHidden)
+let _statsMerges = [];
+let _statsIndex = statsSessionGroups(null);
+
+function _statsIndexSessions(data, merges = _statsMerges) {
+  _statsData = data || {};
+  _statsMerges = Array.isArray(merges) ? merges : [];
+  _statsIndex = statsSessionGroups(_statsData, _statsMerges);
+  _statsRowsCache.clear();
+  _statsVttDetailCache.clear();
+}
 
 function _statsNormalizeHiddenIds(doc) {
   const raw = doc && typeof doc === 'object' ? doc.ids : null;
@@ -309,12 +321,7 @@ function _statsSessionBucket(char, sessionKey) {
   return char?.bySession?.[sessionKey] || char?.byDate?.[sessionKey] || null;
 }
 function _statsAllSessionKeys() {
-  const keys = new Set();
-  Object.values(_statsData?.chars || {}).forEach(char => {
-    Object.keys(char?.byDate || {}).forEach(key => keys.add(key));
-    Object.keys(char?.bySession || {}).forEach(key => keys.add(key));
-  });
-  return [...keys].sort((a, b) => {
+  return [..._statsIndex.keys].sort((a, b) => {
     const dateCmp = _statsDateOf(b).localeCompare(_statsDateOf(a));
     if (dateCmp) return dateCmp;
     return Number(_statsSessionEntry(b).startedAt || 0) - Number(_statsSessionEntry(a).startedAt || 0)
@@ -363,7 +370,7 @@ const _statsGroupOf   = (sessionKey) => {
 };
 // Séances liées à une mission. Les anciennes clés sont des dates ; les nouvelles
 // sont des identifiants uniques portant leur date dans `sessions.{id}.date`.
-const _statsMissionDates = (mid) => Object.entries(_statsData?.sessions || {}).filter(([, s]) => s?.missionId === mid).map(([dk]) => dk);
+const _statsMissionDates = (mid) => _statsIndex.keys.filter(key => _statsSessionEntry(key).missionId === mid);
 const _statsGroupKeyOf = (sessionKey) => {
   const session = sessionKey ? _statsData?.sessions?.[sessionKey] : null;
   if (!session) return '__nogroup';
@@ -389,7 +396,8 @@ function _statsActKey(label = '') {
 }
 function _statsMissionList() {
   const sessionNames = new Map();
-  for (const s of Object.values(_statsData?.sessions || {})) {
+  for (const key of _statsIndex.keys) {
+    const s = _statsSessionEntry(key);
     if (s?.missionId && !sessionNames.has(s.missionId)) sessionNames.set(s.missionId, s.mission || 'Mission');
   }
   const storyById = new Map((_statsStory || []).map(m => [m.id, m]));
@@ -637,36 +645,6 @@ function _statsMetricSelect(cur, action) {
 }
 
 
-// Somme les miroirs byDate d'un perso sur un ensemble de dates → même forme
-// que le total campagne (combat/skills/spells/emotes).
-function _statsSumByDates(c, dates) {
-  const acc = {};
-  for (const dk of dates) {
-    const bd = _statsSessionBucket(c, dk); if (!bd) continue;
-    for (const [grp, obj] of Object.entries(bd)) {
-      if (!obj || typeof obj !== 'object') continue;
-      const a = (acc[grp] ??= {});
-      for (const [k, v] of Object.entries(obj)) {
-        if (typeof v === 'number') {
-          a[k] = grp === 'combat' && (k === 'biggestHit' || k === 'biggestTaken')
-            ? Math.max(a[k] || 0, v)
-            : (a[k] || 0) + v;
-        }
-        else if (v && typeof v === 'object') {
-          const a2 = (a[k] ??= {});
-          const counters = grp === 'skills' ? skillCounters(v) : v;
-          for (const [k2, v2] of Object.entries(counters)) if (typeof v2 === 'number') {
-            a2[k2] = grp === 'combat' && (k2 === 'biggestHit' || k2 === 'biggestTaken')
-              ? Math.max(a2[k2] || 0, v2)
-              : (a2[k2] || 0) + v2;
-          }
-        }
-      }
-    }
-  }
-  return acc;
-}
-
 // Construit les lignes/cartes de stats pour un scope. `dateKeys` : null = campagne
 // (totaux) ; sinon tableau de dates → somme des séances (une ou une mission entière).
 function _statsLogDetails(logs, dateKeys) {
@@ -716,8 +694,9 @@ function _statsLogDetails(logs, dateKeys) {
   return aggregateVttRollDetails(logs, { dateKeys, resolveCharacterId, hasManualCombatCorrection, isCharacterLogExcluded });
 }
 
-function _statsRowsFor(dateKeys, { includeHidden = false } = {}) {
+function _statsRowsFor(dateKeys, { includeHidden = false, raw = false } = {}) {
   const num = _statsNum;
+  if (dateKeys && !raw) dateKeys = _statsIndex.expand(dateKeys);
   const detailKey = dateKeys ? [...dateKeys].sort().join('|') : '*';
   if (_statsRowsCache.has(detailKey)) return _statsFilterHidden(_statsRowsCache.get(detailKey), includeHidden);
   let vttDetails = _statsVttDetailCache.get(detailKey);
@@ -737,7 +716,7 @@ function _statsRowsFor(dateKeys, { includeHidden = false } = {}) {
   const entries = Object.entries(_statsData?.chars || {}).filter(([,c]) =>
     c && (!dateKeys || dateKeys.some(key => _statsSessionBucket(c,key))));
   const sourceRows = entries.map(([id,c]) => {
-    const src = dateKeys ? _statsSumByDates(c, dateKeys) : c;   // même forme : combat/skills/spells/emotes
+    const src = dateKeys ? aggregateSessionBuckets(c, dateKeys) : c;
     const skills = src.skills || {};
     const logDetails = vttDetails.byCharacter[id] || {};
     const skillNames = new Set([...Object.keys(skills), ...Object.keys(logDetails.skills || {})]);
@@ -777,7 +756,7 @@ function _statsRowsFor(dateKeys, { includeHidden = false } = {}) {
   // Réutilise les lignes corrigées du cache, avant tout filtre de visibilité.
   // Une séance est le cas de base : ne jamais relancer l’agrégation pour elle.
   const rows = dateKeys && dateKeys.length < 2 ? sourceRows : reconcileHitRecords(sourceRows,
-    (dateKeys || _statsAllSessionKeys()).map(key => _statsRowsFor([key], { includeHidden:true })));
+    (dateKeys || _statsAllSessionKeys()).map(key => _statsRowsFor([key], { includeHidden:true, raw:!!dateKeys })));
   _statsRowsCache.set(detailKey, rows);
   return _statsFilterHidden(rows, includeHidden);
 }
@@ -828,7 +807,7 @@ function _statsBuildLegacyRollups(logs) {
   // Les caches visibles restent intacts si la sauvegarde du résumé échoue.
   const scopes = {};
   const buckets = new Map();
-  const known = new Set(_statsAllSessionKeys());
+  const known = _statsIndex.raw;
   const seen = new Set();
   const unique = [];
   for (const log of logs) {
@@ -1049,6 +1028,68 @@ function _statsSessionModels(sessionKeys = [], selectedIds = null, includeHidden
   }).filter(session => session.rows.length);
 }
 
+async function _statsSaveMerge(keys, split = false) {
+  const revision = _statsLoadRevision;
+  const current = () => revision === _statsLoadRevision && STATE.isAdmin && _statsAdventureId === STATE.adventure?.id;
+  if (!current() || !keys.every(key => _statsIndex.raw.has(key))) return false;
+  try {
+    // Même document MJ que la visibilité, déjà lu par tous à l’ouverture.
+    // Les compteurs de stats/main sont incrémentés par les joueurs : ne pas
+    // y stocker le choix de regroupement du MJ.
+    const obsolete = _statsMerges.map(g => g?.keys).filter(parts => Array.isArray(parts)
+      && parts.some(k => !_statsIndex.raw.has(k)));
+    const extended = split ? [] : keys.map(k => _statsIndex.parts(k)).filter(parts => parts.length > 1);
+    const expanded = split ? keys : _statsIndex.expand(keys);
+    const updated = await mutateInCol('settings', 'statsHidden', settings =>
+      current() ? reviseSessionGroups(settings, expanded, split, obsolete, extended) : null);
+    if (!current()) return false;
+    if (!updated) {
+      showNotif('Une autre fusion a modifié ces séances. Rouvre les statistiques avant de réessayer.', 'error');
+      return false;
+    }
+    _statsIndexSessions(_statsData, updated.sessionMerges);
+    _statsHiddenChars = _statsNormalizeHiddenIds(updated);
+    _statsReturn = null;
+    if (!split) {
+      _statsJournalPeriod = _statsJournalQuery = '';
+      _statsSessionsPendingOnly = false;
+      _statsGroupSel = null;
+      _statsPlayerSel = null;
+      _statsScope = null;
+    }
+    _statsRefreshEnrichedView(_statsScope);
+    showNotif(split ? 'Séances dissociées. Les bilans individuels sont rétablis.' : 'Séances fusionnées. Les totaux de campagne sont conservés.', 'success');
+    return true;
+  } catch (error) {
+    notifySaveError(error);
+    return false;
+  }
+}
+
+function _statsOpenMerge() {
+  if (!STATE.isAdmin) return;
+  const sessions = _statsSessionModels(_statsAllSessionKeys(), null, true)
+    .map(session => ({...session, parts:_statsIndex.parts(session.key)}));
+  if (sessions.length < 2) {
+    showNotif('Il faut deux séances distinctes. Tu peux dissocier une fusion existante.', 'info');
+    return;
+  }
+  const revision = _statsLoadRevision;
+  openSessionMerge(sessions, { save:keys => revision === _statsLoadRevision && _statsSaveMerge(keys),
+    initial:_statsScope, manualMvp:_statsMvpOverrides });
+}
+
+async function _statsSplitSession(btn) {
+  if (!STATE.isAdmin) return;
+  const keys = _statsIndex.parts(btn.dataset.scope);
+  if (keys.length < 2) return;
+  const revision = _statsLoadRevision;
+  const labels = keys.map(key => [_statsSessionLabel(key), _statsMissionOf(key), _statsGroupOf(key)].filter(Boolean).join(' · '));
+  const ok = await confirmModal(`Chaque partie retrouvera son bilan séparé. Aucun jet ne sera supprimé.<br><br>${labels.map(_esc).join('<br>')}`,
+    { title:'Dissocier les séances', confirmLabel:'Dissocier', cancelLabel:'Annuler' });
+  if (ok && revision === _statsLoadRevision && await _statsSaveMerge(keys, true) && _statsManageIsOpen()) _statsOpenManageModal();
+}
+
 function _statsSessionsV2Html(sessions, references) {
   const pending = sessions.filter(session => !session.missionId);
   const canLink = STATE.isAdmin && pending.length > 0;
@@ -1070,9 +1111,11 @@ function _statsSessionsV2Html(sessions, references) {
     const group = session.groupLabel;
     const title = mission?.name || session.missionLabel;
     const time = _statsSessionTime(session.key);
-    const search = _norm([title, _statsActLabel(mission?.story), group, date.long, session.dateLabel, _statsDateOf(session.key), ...session.rows.map(item => item.name)].join(' '));
+    const parts = _statsIndex.parts(session.key);
+    const origins = parts.map(key => _statsSessionLabel(key) + (!_statsSessionEntry(key).startedAt ? ' (Hors séance)' : ''));
+    const search = _norm([title, _statsActLabel(mission?.story), group, date.long, ...origins, ...parts.map(_statsDateOf), ...session.rows.map(item => item.name)].join(' '));
     const extra = Math.max(0, session.rows.length - 5);
-    const detail = [time, chrono && group, plural(session.rows.length,'personnage')].filter(Boolean).join(' · ');
+    const detail = [time || (parts.length === 1 && !session.startedAt && 'Hors séance'), chrono && group, plural(session.rows.length,'personnage')].filter(Boolean).join(' · ');
     const total = session.total;
     return `<article class="stx-session" data-month="${_statsMonth(session)}" data-sums="${[total.rolls,total.dmg,total.ko,total.down].join(',')}" data-session-search="${_esc(search)}">
       <button type="button" class="stats-v2-session-main stx-session-link" data-action="_statsOpenSessionSummary" data-scope="${_esc(session.key)}">
@@ -1094,6 +1137,8 @@ function _statsSessionsV2Html(sessions, references) {
           <span><small>${titleMvp}</small><b title="${_esc(names)}">${winners.length > 1 ? `${winners.length} ex æquo` : _esc(names)}</b></span>` : '<small>Pas de MVP</small>'}</span>
         <span aria-hidden="true" class="stx-open-session">›</span>
       </button>
+      ${parts.length > 1 ? `<div class="st-merged"><b>${parts.length} parties réunies</b><span>${_esc(origins.join('  /  '))}</span>
+        ${STATE.isAdmin ? `<button type="button" data-action="_statsSplitSession" data-scope="${_esc(session.key)}">Dissocier</button>` : ''}</div>` : ''}
       ${!session.missionId && STATE.isAdmin ? _statsLinkOptions(session, sessions) : ''}
     </article>`;
   };
@@ -1135,6 +1180,7 @@ function _statsSessionsV2Html(sessions, references) {
         <input type="search" data-input="_statsSearchSessions" placeholder="Mission, groupe, date, personnage…" value="${_esc(_statsJournalQuery)}" aria-label="Chercher une séance">
       </label>
       <span class="stx-session-count" role="status">${plural(showPending ? pending.length : sessions.length, 'séance')}</span>
+      ${STATE.isAdmin && _statsIndex.keys.length > 1 ? '<button type="button" class="st-merge-trigger" data-action="_statsOpenMerge">Fusionner des séances</button>' : ''}
     </div>
     <div class="stx-entries">${journal}</div>
     <p class="stx-definition stx-missing" hidden>Aucune séance ne correspond aux filtres.</p>
@@ -1239,7 +1285,9 @@ function _statsDataV2Html(sessionKeys) {
       <td class="stats-data-mission">${session.missionId ? `<b>${_esc(session.missionLabel || 'Mission')}</b><small>${_esc(session.groupLabel || 'Groupe non renseigné')}</small>` : '<span class="stats-data-state is-warn">Non reliée</span>'}</td>
       <td><span class="stats-data-avatars">${participants}${extra ? `<i>+${extra}</i>` : ''}</span></td>
       <td>${source.manual || source.corrected ? '<span class="stats-data-state">Corrigée</span>' : '<span class="stats-tbl-z">—</span>'}</td>
-      <td class="stats-data-actions"><button type="button" class="${session.missionId ? '' : 'is-warn'}" data-action="_statsEditMission" data-scope="${_esc(session.key)}">${session.missionId ? 'Modifier' : 'Relier'}</button><button type="button" class="is-icon is-danger" data-action="_statsDelDate" data-scope="${_esc(session.key)}" title="Supprimer les statistiques de cette séance" aria-label="Supprimer les statistiques de cette séance">⌫</button></td>
+      <td class="stats-data-actions"><button type="button" class="${session.missionId ? '' : 'is-warn'}" data-action="_statsEditMission" data-scope="${_esc(session.key)}">${session.missionId ? 'Modifier' : 'Relier'}</button>${_statsIndex.parts(session.key).length > 1
+        ? `<button type="button" data-action="_statsSplitSession" data-scope="${_esc(session.key)}">Dissocier</button>`
+        : `<button type="button" class="is-icon is-danger" data-action="_statsDelDate" data-scope="${_esc(session.key)}" title="Supprimer les statistiques de cette séance" aria-label="Supprimer les statistiques de cette séance">⌫</button>`}</td>
     </tr>`;
   };
   const charRow = ([id, statsChar]) => {
@@ -1356,6 +1404,7 @@ function _statsDrawerV2Html(rows) {
 
 // Rendu complet de la page pour un scope (réutilisé au changement de séance).
 function _statsRender(scope, { root = document.getElementById('stats-root'), bind = true, mvp = mvpSelection(_statsMvpModel) } = {}) {
+  scope = _statsIndex.primary(scope);
   _statsScope = scope || null;
   if (!root) return;
   if (bind) _statsCaptureDrawerState(root);
@@ -1994,7 +2043,7 @@ async function _statsReloadAfterMutation() {
     getDocDataSilent('statsRollups', 'main').catch(() => null),
   ]);
   if (revision !== _statsLoadRevision || _statsAdventureId !== STATE.adventure?.id) return;
-  _statsData = fresh || {};
+  _statsIndexSessions(fresh);
   _statsVttLogs = [];
   _statsVttDetailCache = new Map();
   _statsRowsCache = new Map();
@@ -2032,7 +2081,7 @@ function _statsManageMarkBusy(action, scope, busy) {
 // miroir mémoire est à jour, puis la page se rafraîchit derrière. Si le
 // rechargement modifie encore les données, la modale est redessinée une 2e fois.
 async function _statsAfterManageDelete() {
-  _statsData = peekStats() || (await loadStats()) || {};
+  _statsIndexSessions(peekStats() || await loadStats());
   if (_statsManageIsOpen()) _statsOpenManageModal();
   await _statsReloadAfterMutation();
   if (_statsManageIsOpen()) _statsOpenManageModal();
@@ -2049,7 +2098,7 @@ function _statsOpenManageModal() {
   const linkedDates = dates.filter(d => _statsSessionIsLinked(d));
   const missions = _statsMissionList();
   const trackedChars = Object.keys(_statsData?.chars || {}).length;
-  const linkedGroups = new Set(Object.values(_statsData?.sessions || {}).map(s => s?.groupId || s?.group).filter(Boolean)).size;
+  const linkedGroups = new Set(dates.map(_statsSessionEntry).map(s => s.groupId || s.group).filter(Boolean)).size;
   const adventureName = _esc(STATE.adventure?.nom || 'Aventure courante');
   const missRow = (m) => `<div class="stats-mng-row"><span class="stats-mng-lbl">🎯 ${_esc(m.name)}</span><button type="button" class="stats-mng-del" data-action="_statsDelMission" data-scope="${m.id}" data-name="${_esc(m.name)}">🗑 Supprimer</button></div>`;
   const dateRow = (d) => {
@@ -2061,7 +2110,9 @@ function _statsOpenManageModal() {
       <span class="stats-mng-lbl">📅 ${_statsSessionLabel(d)} — ${label}</span>
       <span class="stats-mng-acts">
         <button type="button" class="stats-mng-link" data-action="_statsEditMission" data-scope="${d}">🔗 ${linked ? 'Modifier' : 'Relier'}</button>
-        <button type="button" class="stats-mng-del" data-action="_statsDelDate" data-scope="${d}" title="Supprimer uniquement les statistiques de cette séance" aria-label="Supprimer les statistiques de la séance du ${_statsSessionLabel(d)}">🗑 Supprimer</button>
+        ${_statsIndex.parts(d).length > 1
+          ? `<button type="button" class="stats-mng-link" data-action="_statsSplitSession" data-scope="${_esc(d)}">Dissocier</button>`
+          : `<button type="button" class="stats-mng-del" data-action="_statsDelDate" data-scope="${_esc(d)}" title="Supprimer uniquement les statistiques de cette séance" aria-label="Supprimer les statistiques de la séance du ${_statsSessionLabel(d)}">🗑 Supprimer</button>`}
       </span>
     </div>`;
   };
@@ -2179,7 +2230,7 @@ Object.assign(PAGES, {
     }
     if (!currentPage()) return;
     const [data,overrides,hidden] = stats;
-    _statsData = data || {};
+    _statsIndexSessions(data, hidden?.sessionMerges || []);
     _statsMvpOverrides = _statsNormalizeMvpOverrides(overrides);
     _statsHiddenChars = _statsNormalizeHiddenIds(hidden);
     _statsQuests = Array.isArray(cachedQuests) ? cachedQuests : [];
@@ -2187,7 +2238,7 @@ Object.assign(PAGES, {
     _statsVttDetailCache = new Map();
     _statsRowsCache = new Map();
     _statsLoadAwardPrefs();
-    const requestedScope = takeRequestedStatsScope();
+    const requestedScope = _statsIndex.primary(takeRequestedStatsScope());
     const availableDates = new Set(_statsAllSessionKeys());
     _statsScope = requestedScope && availableDates.has(requestedScope) ? requestedScope : null;
     _statsPlayerSel = null;
@@ -2294,10 +2345,16 @@ registerActions({
   _statsReturnSessions: _statsReturnToSessions,
   // Statistiques : modale de gestion des données (MJ) — supprimer ciblé ou tout.
   _statsManage: () => _statsOpenManageModal(),
+  _statsOpenMerge,
+  _statsSplitSession,
   // Supprime les stats d'une séance (date) — ajuste les totaux campagne.
   _statsDelDate: async (btn) => {
     if (!STATE.isAdmin) return;
     const d = btn.dataset.scope; if (!d) return;
+    if (_statsIndex.parts(d).length > 1) {
+      showNotif('Dissocie les séances avant de supprimer une partie.', 'info');
+      return;
+    }
     const ok = await confirmModal(`Supprimer toutes les stats de la séance du <b>${_statsSessionLabel(d)}</b> ?<br>Les totaux de campagne seront ajustés en conséquence.`, {
       title: '🗑 Supprimer une séance', confirmLabel: 'Supprimer', cancelLabel: 'Annuler', danger: true,
     }).catch(() => false);
@@ -2318,6 +2375,10 @@ registerActions({
   _statsDelMission: async (btn) => {
     if (!STATE.isAdmin) return;
     const mid = btn.dataset.scope, name = btn.dataset.name || 'cette mission';
+    if ([..._statsIndex.raw].some(key => _statsSessionEntry(key).missionId === mid && _statsIndex.parts(key).length > 1)) {
+      showNotif('Dissocie d’abord les séances fusionnées de cette mission pour éviter une suppression partielle.', 'info');
+      return;
+    }
     const ok = await confirmModal(`Supprimer toutes les stats liées à <b>${_esc(name)}</b> (toutes ses séances) ?<br>Les totaux de campagne seront ajustés.`, {
       title: '🗑 Supprimer une mission', confirmLabel: 'Supprimer', cancelLabel: 'Annuler', danger: true,
     }).catch(() => false);
@@ -2346,7 +2407,17 @@ registerActions({
     }).catch(() => null);
     if (val === null) return;
     if ((val || '').trim().toUpperCase() !== 'EFFACER') { showNotif('Tape exactement « EFFACER » — aucune donnée n’a été supprimée.', 'info'); return; }
+    const adventure = _statsAdventureId;
+    if (!STATE.isAdmin || adventure !== STATE.adventure?.id) return;
     const done = await resetStats();
+    if (adventure !== STATE.adventure?.id) return;
+    if (done && _statsMerges.length) {
+      try {
+        await saveDoc('settings','statsHidden',{sessionMerges:[]});
+        if (adventure !== STATE.adventure?.id) return;
+        _statsMerges = [];
+      } catch (error) { notifySaveError(error); }
+    }
     showNotif(done ? `Toutes les statistiques de ${STATE.adventure?.nom || 'l’aventure'} ont été effacées.` : 'Échec de la suppression des statistiques.', done ? 'success' : 'error');
     closeModalDirect();
     if (done) { _statsScope = null; _statsPlayerSel = null; _statsGroupSel = null; await _statsReloadAfterMutation(); }
@@ -2357,6 +2428,10 @@ registerActions({
     const date = btn.dataset.date || '';
     const name = btn.dataset.name || btn.closest('.stats-char')?.querySelector('.stats-char-name')?.textContent || _statsCharacterName(id, _statsData?.chars?.[id]?.name || 'ce personnage');
     const singleSession = !!date;
+    if (singleSession && _statsIndex.parts(date).length > 1) {
+      showNotif('Dissocie les séances avant de supprimer une partie pour ce personnage.', 'warning');
+      return;
+    }
     const message = singleSession
       ? `<span class="stats-delete-scope">Une seule séance</span>Supprimer uniquement les statistiques de <b>${_esc(name)}</b> pour le <b>${_statsSessionLabel(date)}</b> ?<br><small>Ses autres séances sont conservées. La séance, son lien mission/groupe et les données des autres personnages ne changent pas.</small>`
       : `<span class="stats-delete-scope stats-delete-scope--all">Toute la campagne</span>Supprimer toutes les statistiques de <b>${_esc(name)}</b>, pour toutes ses séances ?<br><small>Cette action ignore les filtres affichés. Les autres personnages ne changent pas.</small>`;
@@ -2389,7 +2464,7 @@ registerActions({
     </span>`;
     const body = dates.length ? dates.map((d) => {
       const e = _statsSessionBucket(c, d) || {};
-      const mergedRow = _statsRowsFor([d]).find(row => row.id === id);
+      const mergedRow = _statsRowsFor([d], { raw:true, includeHidden:true }).find(row => row.id === id);
       const cm = mergedRow?.combat || _statsNormCombat(e.combat);
       const cmAverage = combatAverages(cm);
       const hitRate = cm.attacks ? (100 * cm.hits / cm.attacks).toLocaleString('fr-FR',{ maximumFractionDigits:1 }) : 0;
@@ -2404,7 +2479,7 @@ registerActions({
           <span class="stats-skill-n">${s.resultAvg != null ? `<b>${s.resultAvg.toLocaleString('fr-FR')} moy.</b> · ` : ''}${s.rolls}${s.crits ? ` · 💥${s.crits}` : ''}${s.fumbles ? ` · 💔${s.fumbles}` : ''}</span>
         </div>`).join('')}</div>` : '<div class="stats-date-empty">Aucun jet de compétence.</div>';
       const favorites = _statsFavoritesHtml(e.spells, e.emotes);
-      const context = [_statsMissionOf(d), _statsGroupOf(d)].filter(Boolean).join(' · ') || 'Séance non reliée';
+      const context = [_statsIndex.parts(d).length > 1 ? 'Partie d’une fusion' : '', _statsMissionOf(d), _statsGroupOf(d)].filter(Boolean).join(' · ') || 'Séance non reliée';
       return `<details class="stats-date">
         <summary class="stats-date-summary">
           <span class="stats-date-id"><b>📅 ${_statsSessionLabel(d)}</b><small>${_esc(context)}</small></span>
@@ -2891,8 +2966,8 @@ registerActions({
     const mission = btn.dataset.mission || '';
     if (!mid) { // « Aucune mission » → efface le lien
       closeModalDirect();
-      await setSessionMission(dk, {});
-      (_statsData.sessions ??= {})[dk] = { mission: '', missionId: '', groupId: '', group: '' };
+      if (!await setSessionMission(dk, {})) return showNotif('Impossible de retirer le lien.', 'error');
+      _statsData = peekStats() || _statsData;
       _statsRender(_statsScope);
       return;
     }
@@ -2903,8 +2978,8 @@ registerActions({
     const groupes = _statsGroupsForMission(story, quests, mid);
     if (Array.isArray(groupes) && groupes.length) { _statsGroupStep(dk, mid, mission, groupes); return; }
     closeModalDirect();
-    await setSessionMission(dk, { mission, missionId: mid });
-    (_statsData.sessions ??= {})[dk] = { mission: mission.trim(), missionId: mid, groupId: '', group: '' };
+    if (!await setSessionMission(dk, { mission, missionId: mid })) return showNotif('Impossible de relier cette séance.', 'error');
+    _statsData = peekStats() || _statsData;
     _statsRender(_statsScope);
   },
   // Choix du groupe (étape 2).
@@ -2914,8 +2989,8 @@ registerActions({
     const mid = btn.dataset.missionId || '', mission = btn.dataset.mission || '';
     const gid = btn.dataset.groupId || '', group = btn.dataset.group || '';
     closeModalDirect();
-    await setSessionMission(dk, { mission, missionId: mid, groupId: gid, group });
-    (_statsData.sessions ??= {})[dk] = { mission: mission.trim(), missionId: mid, groupId: gid, group: group.trim() };
+    if (!await setSessionMission(dk, { mission, missionId: mid, groupId: gid, group })) return showNotif('Impossible de relier cette séance.', 'error');
+    _statsData = peekStats() || _statsData;
     _statsRender(_statsScope);
   },
   // Filtre live du sélecteur de missions (sans re-render).

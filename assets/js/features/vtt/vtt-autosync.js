@@ -47,7 +47,15 @@ function _maybeSyncAutoTokens(type) {
   // précédent, sans annuler une vérification indépendante des PNJ.
   const ticket = {};
   _autoSyncDone.set(type, ticket);
-  void _syncAutoTokens(type, ticket);
+  ticket.pending = _syncAutoTokens(type, ticket)
+    .catch(error => console.warn('[vtt] préparation de la réserve',error))
+    .finally(() => { ticket.pending = null; });
+}
+
+// Le premier instantané confirme le chargement, pas encore la création des
+// pions des nouvelles fiches. Réutiliser uniquement la tâche déjà en cours.
+export function pendingPlayerSync() {
+  return _autoSyncDone.get('player')?.pending;
 }
 
 let _reserveCleanupRunning = false;

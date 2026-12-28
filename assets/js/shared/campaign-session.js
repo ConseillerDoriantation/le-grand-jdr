@@ -1,9 +1,40 @@
 // Données du centre de campagne. Aucune écriture ni dépendance au rôle global.
 import { agendaSessionsFromDoc, confirmedAgendaSessions, isAgendaSessionConfirmed, isAgendaSessionUpcoming } from './agenda-sessions.js';
 import { localDayKey } from './format.js';
+import { plural } from './html.js';
 
-export const ATTENDANCE = { ok: 'Présent', no: 'Absent', maybe: 'Incertain' };
+export const ATTENDANCE = { ok: 'Présent', maybe: 'Incertain', no: 'Absent' };
 export const sessionKey = session => [session?.questId || '', session?.date || '', session?.slot || ''].join('|');
+
+// Une présence est une réponse de compte, pas un décompte de pions.
+// Les alias et les joueurs qui ont deux fiches ne doivent pas gonfler le total.
+export function invitationNote(roster, people, sameUid = (a,b) => a === b) {
+  const cast = new Map();
+  for (const p of roster || []) {
+    if (!p) continue;
+    const id = p.charId || p.characterId;
+    if (!id && p.uid && [...cast.values()].some(other => sameUid(other.uid,p.uid))) continue;
+    cast.set(id ? 'c:' + id : 'p:' + cast.size, p);
+  }
+  if (!cast.size) return '';
+  const seen = new Set();
+  let outside = 0, unlinked = 0;
+  for (const p of cast.values()) {
+    if (!p.uid) { unlinked++; continue; }
+    const guest = people.find(g => sameUid(g.uid, p.uid));
+    if (guest) seen.add(guest.uid);
+    else outside++;
+  }
+  const shared = cast.size - outside - unlinked > seen.size;
+  if (!outside && !unlinked && !shared && people.length === seen.size) return '';
+  return [
+    plural(cast.size,'personnage') + ' dans le groupe',
+    outside && plural(outside,'non invité'),
+    unlinked && plural(unlinked,'sans compte lié','sans compte lié'),
+    shared && 'Une réponse par joueur, même avec plusieurs personnages',
+    people.length > seen.size && plural(people.length - seen.size,'invité hors groupe','invités hors groupe'),
+  ].filter(Boolean).join(' · ');
+}
 
 export function sessionRoute(session) {
   return session?.questId ? ['seances', session.questId, session.date, session.slot].join('/') : 'seances';
@@ -11,6 +42,18 @@ export function sessionRoute(session) {
 export function sessionSelection(sub) {
   const [mode, group, date, slot] = String(sub || '').split('/');
   return mode === 'seances' && group && date && slot ? [group, date, slot].join('|') : '';
+}
+export const planningRoute = groupId => groupId ? 'planning/' + groupId : 'planning';
+export const planningSelection = sub => /^planning\/([\w.:-]+)$/.exec(String(sub || ''))?.[1] || '';
+export function preparationRoute(session) {
+  return session?.date && session.slot
+    ? ['preparation', session.questId || '-', session.date, session.slot].join('/')
+    : 'preparation';
+}
+export function preparationSelection(sub) {
+  const [mode, group, date, slot] = String(sub || '').split('/');
+  return mode === 'preparation' && group && date && slot
+    ? sessionKey({ questId:group === '-' ? '' : group, date, slot }) : '';
 }
 
 // Les séances sont déjà triées et limitées au périmètre du compte par l'accueil.
@@ -115,7 +158,7 @@ export function playerScope(member, chars, groups, sessions) {
 }
 
 function groupUids(group, chars) {
-  return (group?.participants || []).map(p => p.uid || chars.find(c => c.id === p.charId)?.uid);
+  return (group?.participants || []).filter(Boolean).map(p => p.uid || chars.find(c => c.id === (p.charId || p.characterId))?.uid);
 }
 
 // Le partage du résumé reste lié au groupe actuel, jamais aux invitations

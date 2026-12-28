@@ -11,7 +11,9 @@
 import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
 import { sameJsonData } from '../../shared/clone.js';
-import { updateInCol } from '../../data/firestore.js';
+import { getCachedCollection, loadCollection, updateInCol } from '../../data/firestore.js';
+import { characterMilestones } from '../../shared/character-history.js';
+import { localDayKey } from '../../shared/format.js';
 import { _esc, plural } from '../../shared/html.js';
 import { noteCategories, journalEntries, journalMatches, reorderedJournal } from './journal-index.js';
 import { showNotif } from '../../shared/notifications.js';
@@ -101,7 +103,7 @@ export async function _csJournalFilter(reset = false) {
   const c = charSession.getCurrentChar();
   const sub = _currentJournalSub;
   const root = document.querySelector('#char-tab-content .journal-shell');
-  if (!root || !c || sub === 'relations') return;
+  if (!root || !c || sub === 'relations' || sub === 'parcours') return;
   if (_openNote != null) {
     if (!await _flushOpenNote() || !root.isConnected) return;
     _openNote = null;
@@ -118,16 +120,48 @@ export async function _csJournalFilter(reset = false) {
   bindJournal(c, canEdit);
 }
 
+function renderMilestones(c) {
+  const categories = {progress:'Progression', gear:'Équipement', magic:'Sorts', bonds:'Relations', missions:'Missions'};
+  const groups = getCachedCollection('quests');
+  const story = getCachedCollection('story');
+  // La fiche en cours peut encore être celle d'avant la confirmation de
+  // sauvegarde, notamment après un changement d'onglet sans rechargement.
+  const live = getCachedCollection('characters')?.find(row => row.id === c.id);
+  const events = characterMilestones(live || c,groups,story);
+  const days = new Map();
+  for (const event of events) {
+    const time = new Date(Number(event.at));
+    const day = +time > 0 ? localDayKey(time) : '';
+    if (!days.has(day)) days.set(day,{ time, list:[] });
+    days.get(day).list.push(event);
+  }
+  const choices = Object.entries(categories).filter(([id]) => events.some(e => e.kind === id));
+  const filters = choices.map(([id,label]) => `<option value="${id}">${label}</option>`).join('');
+  const timelines = [...days].map(([day, {time,list}]) => `<section>
+    <h3>${day ? time.toLocaleDateString('fr-FR',{year:'numeric', month:'long',day:'numeric'}) : 'Date non précisée'}</h3>
+    ${list.map(e => `<div data-event="${_esc(e.kind)}"><small>${_esc(categories[e.kind] || 'Fiche')}</small>
+      <b>${_esc(e.title)}</b><span>${_esc(e.detail)}</span></div>`).join('')}</section>`).join('');
+  return `<div class="jr-timeline">
+    <header><div><h3>Parcours · ${_esc(c.nom)}</h3>
+      <p>Les 40 derniers changements de fiche, les acquisitions${groups && story ? ' et les missions terminées.' : '.'}</p>
+    </div>${filters ? `<select aria-label="Filtrer le parcours"><option value="">Tous les événements</option>${filters}</select>` : ''}
+      ${groups && story ? '' : '<button type="button" class="btn btn-sm" data-load-missions>Inclure les missions</button>'}
+      <button type="button" class="btn btn-sm" data-journal-recovery aria-haspopup="dialog">Corbeille</button></header>
+    ${timelines || '<p>Les prochains changements apparaîtront ici automatiquement.</p>'}
+  </div>`;
+}
+
 function renderCharJournal(c, canEdit, sub = 'notes') {
-  const subTab = ['notes','quetes','relations'].includes(sub) ? sub : 'notes';
+  const subTab = canEdit && sub === 'parcours' ? sub : ['notes','quetes','relations'].includes(sub) ? sub : 'notes';
   const pendingCount = relationPendingCount(c, canEdit);
   const counts = {
     notes:     (c.notesList || []).length,
     quetes:    (c.quetes || []).length,
     relations: (c.relations || []).length,
   };
-  const bodyHtml = subTab === 'relations' ? renderCharRelations(c, canEdit) : _journalContent(c, canEdit, subTab);
-  const actionHtml = !canEdit ? ''
+  const bodyHtml = subTab === 'parcours' ? renderMilestones(c)
+    : subTab === 'relations' ? renderCharRelations(c, canEdit) : _journalContent(c, canEdit, subTab);
+  const actionHtml = !canEdit || subTab === 'parcours' ? ''
     : subTab === 'notes'
       ? `<button type="button" class="section-action journal-add" data-action="csV3AddNote"><span>＋</span> Nouvelle note</button>`
       : subTab === 'quetes'
@@ -146,8 +180,11 @@ function renderCharJournal(c, canEdit, sub = 'notes') {
         <button type="button" class="journal-tab ${subTab==='relations'?'on':''}" ${subTab==='relations'?'aria-current="page"':''} data-action="csV3JournalSub" data-sub="relations">
           <span class="journal-tab-icon"><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-users"/></svg></span><span>Relations</span><span class="journal-tab-count">${counts.relations}</span>${pendingCount ? `<span class="journal-tab-pending" title="${plural(pendingCount, 'lien')} sans réponse">${pendingCount}</span>` : ''}
         </button>
+        ${canEdit ? `<button type="button" class="journal-tab ${subTab==='parcours'?'on':''}" ${subTab==='parcours'?'aria-current="page"':''} data-action="csV3JournalSub" data-sub="parcours">
+          <span class="journal-tab-icon"><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-clock"/></svg></span><span>Parcours</span>
+        </button>` : ''}
       </nav>
-      ${subTab === 'relations' ? '' : _journalTools(c, subTab)}
+      ${subTab === 'relations' || subTab === 'parcours' ? '' : _journalTools(c, subTab)}
       ${actionHtml}
     </header>
     <div id="journal-body" class="journal-body">${bodyHtml}</div>
@@ -325,6 +362,42 @@ export function bindJournal(c, canEdit) {
   _destroySortables();
   const root = document.getElementById('journal-body');
   if (!root || !canEdit) return;
+  const picker = root.querySelector('.jr-timeline select');
+  const timeline = root.querySelector('.jr-timeline');
+  if (timeline) {
+    const refresh = () => {
+      if (!root.isConnected || !root.querySelector('.jr-timeline') || _journalScope(c) !== _journalScope(charSession.getCurrentChar())) return;
+      const filter = root.querySelector('.jr-timeline select')?.value;
+      root.innerHTML = renderMilestones(c);
+      bindJournal(c,canEdit);
+      const next = root.querySelector('.jr-timeline select');
+      if (filter && next && [...next.options].some(o => o.value === filter)) {
+        next.value = filter;
+        next.onchange();
+      }
+    };
+    timeline.querySelector('[data-journal-recovery]').onclick = async () => {
+      const { openRecovery } = await import('../../shared/recovery.js');
+      if (timeline.isConnected) await openRecovery(refresh);
+    };
+    const load = timeline.querySelector('[data-load-missions]');
+    if (load) load.onclick = async () => {
+      load.disabled = true;
+      try {
+        await Promise.all(['quests','story'].map(col => loadCollection(col,{throwOnError:true})));
+        refresh();
+      } catch { showNotif('Impossible de charger les missions.','error'); }
+      finally { load.disabled = false; }
+    };
+    if (!picker) return;
+  }
+  if (picker) {
+    picker.onchange = () => {
+      for (const entry of root.querySelectorAll('[data-event]')) entry.hidden = !!picker.value && entry.dataset.event !== picker.value;
+      for (const day of root.querySelectorAll('.jr-timeline section')) day.hidden = !day.querySelector('[data-event]:not([hidden])');
+    };
+    return;
+  }
   const notes = _currentJournalSub === 'notes';
   if (notes && recoverNote(c, _state(c), root)) return;
   if (_currentJournalSub === 'quetes') _bindQuestEditor(c, root);
@@ -378,7 +451,7 @@ async function _saveOrder(root, c, key, previous) {
 function _refreshJournal(c) {
   if (charSession.getCurrentChar()?.id !== c.id || charSession.getCurrentCharTab() !== 'journal') return;
   const root = document.getElementById('journal-body');
-  if (!root || _currentJournalSub === 'relations') return;
+  if (!root || ['relations','parcours'].includes(_currentJournalSub)) return;
   const canEdit = charSession.getCanEditChar();
   const before = [...root.querySelectorAll('.jr-directory,.jr-reader,.jr-quests')].map(node => node.scrollTop);
   root.innerHTML = _journalContent(c, canEdit, _currentJournalSub);

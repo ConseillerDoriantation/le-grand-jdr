@@ -4,7 +4,7 @@
 import { isTypingTarget } from './typing-target.js';
 import { _esc, foldText, plural } from './html.js';
 import { jsonClone as _clone } from './clone.js';
-import { loadAdminUi } from './admin-ui.js';
+import { mountAdminList, adminHeading, loadAdminUi } from './admin-ui.js';
 
 const DOC_ID = 'equipment_slots';
 
@@ -413,14 +413,13 @@ function _eqsMount() {
 }
 
 function _renderAdmin() {
-  openModal('', `<div class="eqs">${_EQS_SPRITE}
-    <header class="eqs-head"><div><h1>Emplacements d'équipement</h1><small>La fiche personnage et la boutique suivent cette configuration</small></div><span class="eqs-sp"></span>
-      <div class="eqs-pre"><button type="button" class="eqs-pre-b" data-eqs-preb><span id="eqs-preL">${_esc(_eqsPresetLabel)}</span>${_eqsIc('chev')}</button>
-        <div class="eqs-pre-m" id="eqs-preM" hidden><button type="button" data-eqs-preset="dnd"><b>D&D 5e</b><small>2 armes, 1 armure, 3 objets harmonisés</small></button><button type="button" data-eqs-preset="legacy"><b>Grimorium</b><small>2 armes, 3 armures de set, 3 accessoires</small></button><p>Remplace le brouillon. Rien n'est enregistré avant « Enregistrer ».</p></div></div>
-      <button type="button" class="eqs-x" data-eqs-close aria-label="Fermer">${_eqsIc('x')}</button></header>
+  openModal('Emplacements d’équipement', `<div class="eqs" data-mj-dialog>${_EQS_SPRITE}
+    ${adminHeading('bag', 'Emplacements d’équipement', 'Emplacements disponibles sur les fiches et en boutique.', 'data-eqs-close', `<div class="eqs-pre"><button type="button" class="eqs-pre-b" data-eqs-preb><span id="eqs-preL">${_esc(_eqsPresetLabel)}</span>${_eqsIc('chev')}</button>
+        <div class="eqs-pre-m" id="eqs-preM" hidden><button type="button" data-eqs-preset="dnd"><b>D&D 5e</b><small>2 armes, 1 armure, 3 objets harmonisés</small></button><button type="button" data-eqs-preset="legacy"><b>Grimorium</b><small>2 armes, 3 armures de set, 3 accessoires</small></button><p>Remplace le brouillon. Rien n'est enregistré avant « Enregistrer ».</p></div></div>`)}
     <div class="eqs-body"><nav class="eqs-list" id="eqs-list"></nav><div class="eqs-main" id="eqs-main"></div></div>
     <footer class="eqs-foot" id="eqs-foot"></footer>
   </div>`);
+  mountAdminList('eqs-list', 'Choisir un emplacement', '[data-eqs-sel], [data-eqs-add]');
   _eqsAsk = false;
   setModalCloseGuard(_eqsCloseGuard);
   _eqsMount();

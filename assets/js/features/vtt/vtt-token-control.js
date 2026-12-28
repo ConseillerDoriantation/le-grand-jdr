@@ -158,3 +158,32 @@ export function invocableCharacterTokens(entries, activePageId, canControl) {
   return controlledCharacterTokens(entries, canControl).filter(token =>
     token.pageId !== activePageId && !onPageCharacters.has(token.characterId));
 }
+
+// Un pion déjà disponible en réserve reste plaçable directement. Si la
+// réserve n'est pas chargée côté joueur, c'est le MJ qui vérifiera sa présence.
+export function charactersWithoutPawn(characters, entries, uid, pageId) {
+  if (!uid || !pageId) return [];
+  const known = new Set();
+  for (const entry of Object.values(entries || {})) {
+    const token = entry?.data || entry;
+    const character = resolveTokenCharacter(token,characters);
+    if (character && hasTokenControl(token,uid,character)) known.add(character.id);
+  }
+  return Object.values(characters || {}).filter(c =>
+    c?.id && !known.has(c.id) && isCharacterGrantedToUid(c,entries,uid,characters))
+    .sort((a,b) => +(b.uid === uid) - +(a.uid === uid) || String(a.nom).localeCompare(String(b.nom),'fr'));
+}
+
+export function requestedPawn(message, characters, entries, pageId, now = Date.now()) {
+  const request = message?.placementRequest;
+  const date = message?.createdAt?.toMillis?.() ?? 0;
+  if (!pageId || message?.type !== 'chat' || request?.pageId !== pageId || !date ||
+      date > now + 60000 || now - date > 15 * 60000) return null;
+  const c = characters?.[request.charId];
+  if (!c?.id || !isCharacterGrantedToUid(c,entries,message.authorId,characters)) return null;
+  const present = Object.values(entries || {}).some(entry => {
+    const t = entry?.data || entry;
+    return t?.pageId === pageId && resolveTokenCharacter(t,characters)?.id === c.id;
+  });
+  return present ? null : c;
+}

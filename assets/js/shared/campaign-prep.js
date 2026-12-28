@@ -27,12 +27,35 @@ export function readPrep(scope, key) {
   };
 }
 
+// Transfert volontaire entre navigateurs, sans adresse d'image, identifiant
+// du MJ ou données des invités. Une scène est uniquement une référence.
+export function prepFile(adventure, key, item) {
+  const scene = item.scene?.id ? { id:item.scene.id, name:item.scene.name || 'Scène' } : null;
+  return JSON.stringify({ format:'grimorium-prep-1', adventure, key, note:item.note, tasks:item.tasks, scene }, null, 2);
+}
+
+export function parsePrepFile(raw, adventure, key) {
+  const data = JSON.parse(raw);
+  if (data?.format !== 'grimorium-prep-1') throw new Error('Choisis un fichier de préparation Grimorium.');
+  if (data.adventure !== adventure || data.key !== key) throw new Error('Ce fichier correspond à une autre aventure ou séance.');
+  const { note, scene, tasks } = data;
+  if (typeof note !== 'string' || note.length > 4000 || !Array.isArray(tasks)
+    || tasks.some(t => typeof t?.text !== 'string' || !t.text.trim() || t.text.length > 100 || typeof t.done !== 'boolean')
+    || (scene != null && (typeof scene.id !== 'string' || !/^[\w-]{1,200}$/.test(scene.id)
+      || typeof scene.name !== 'string' || scene.name.length > 500))) throw new Error('Préparation incomplète ou invalide.');
+  return { note, tasks:tasks.map(t => ({ text:t.text, done:t.done })), scene:scene ? { id:scene.id, name:scene.name } : null };
+}
+
 // Une édition ne réécrit pas les autres champs depuis une ancienne copie en
 // mémoire (ex. : la note sur l'accueil pendant une coche depuis la table).
 export function updatePrep(scope, choice, change) {
   const { key, name, when } = choice;
   const item = readPrep(scope, key);
   if (change.type === 'note') item.note = change.text;
+  else if (change.type === 'import') {
+    if (JSON.stringify(item) !== change.before) return { ok:false, stale:true, item };
+    Object.assign(item, change.prep);
+  }
   else if (change.type === 'copy') {
     const [group, date] = key.split('|');
     const prior = change.source;
@@ -58,6 +81,16 @@ export function updatePrep(scope, choice, change) {
 // Le contexte reste dans cet onglet : deux tables ouvertes ne se disputent
 // pas le groupe sélectionné. Ne transmettre que des libellés, jamais la note.
 let context;
+// Le dernier carnet consulté n'est pas forcément le groupe qui va jouer.
+// Seule une ouverture explicite de la table ou un choix dans le VTT lie
+// une partie. Ce repère ne survit ni au rechargement ni au changement de MJ.
+let intent = null;
+export function chooseTablePrep(scope, choice) {
+  intent = choice?.key ? { scope, key:choice.key } : null;
+}
+export function tablePrepKey(scope) {
+  return intent?.scope === scope ? intent.key : '';
+}
 const reference = ({key, name, when}) => ({ key, name, when });
 export function rememberPrep(scope, choice, choices) {
   const current = reference(choice);

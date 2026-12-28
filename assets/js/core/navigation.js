@@ -134,7 +134,7 @@ const FEATURE_CSS = {
   // Console MJ : admin.css pour la page elle-même. Les CSS des modales (empruntées
   // à d'autres features) sont chargées à l'ouverture de chaque modale via
   // _adminLazyOpen (admin-console.js) — inutile de tirer vtt.css/histoire.css avant besoin.
-  admin:      ['admin.css'],
+  admin:      ['admin.css', 'admin-dialogs.css'],
   statistiques: ['admin.css', 'stats.css'],
   npcs:       ['characters.css', 'sheet-library.css', 'npcs.css'],
   story:      ['histoire.css'],

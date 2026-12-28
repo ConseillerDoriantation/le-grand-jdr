@@ -220,6 +220,7 @@ async function _grantLoot(entry, allocations, kind) {
   const uid = STATE.user?.uid;
   const actorName = STATE.user?.pseudo || STATE.user?.displayName || STATE.user?.email || '';
   const stamp = _claimStamp(_loot.voteClaims, id);
+  const sessionKey = VS.session?.live && VS.session.statsSessionKey;
   const now = new Date();
   const totals = new Map();
   for (const [charId, n] of allocations) {
@@ -261,7 +262,9 @@ async function _grantLoot(entry, allocations, kind) {
           characters.set(charId, { inventaire:inv, ...history });
         }
         const label = gold ? `${n} po` : `${_esc(row.nom)} ×${n}`;
-        log.push({ t:formatClock(now), kind, txt:`<b>${_esc(c.nom || c.pseudo || '?')}</b> ${kind === 'take' ? 'a pris' : 'a reçu'} ${label}` });
+        log.push({ t:formatClock(now), kind, txt:`<b>${_esc(c.nom || c.pseudo || '?')}</b> ${kind === 'take' ? 'a pris' : 'a reçu'} ${label}`,
+          ...(sessionKey ? { sessionKey, charId, amount:n, item:gold ? '' : row.nom || 'Objet' } : {}),
+        });
       }
       const left = _lootCount(row) - amount;
       const rest = { ...row, [gold ? 'amount' : 'qty']:left };
@@ -301,6 +304,11 @@ function _normalizeLoot(data) {
   if (!Array.isArray(_loot.loot))  _loot.loot  = [];
   if (!Array.isArray(_loot.log))   _loot.log   = [];
   if (!_loot.voteClaims || typeof _loot.voteClaims !== 'object') _loot.voteClaims = {};
+}
+
+// Sans ouvrir le panneau ni déclencher la résolution des votes.
+export function peekTableLoot() {
+  return _lootUnsub && !_lootLoading ? _loot : null;
 }
 
 function _ensureLootListener() {

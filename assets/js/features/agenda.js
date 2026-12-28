@@ -1,8 +1,8 @@
 // Agenda v2 — données temps réel, actions de page et sauvegarde.
 import { STATE } from '../core/state.js';
-import { deleteFromCol, getCachedCollection, getCurrentAdventureId, mutateInCol, replaceDoc, saveDoc } from '../data/firestore.js';
+import { deleteFromCol, getCachedCollection, getCurrentAdventureId, getDocDataSilent, mutateInCol, replaceDoc, saveDoc } from '../data/firestore.js';
 import { navigate } from '../core/navigation.js';
-import { agendaAccounts, agendaAvailabilityByAccount, sessionRoute, sessionSelection, withPollReminder, withReminder } from '../shared/campaign-session.js';
+import { agendaAccounts, agendaAvailabilityByAccount, planningRoute, planningSelection, preparationRoute, sessionRoute, sessionSelection, withPollReminder, withReminder } from '../shared/campaign-session.js';
 import { dashboardAvailability } from '../shared/global-qol.js';
 import { icon } from './agenda-ui.js';
 import { planningGroups, planningRail, planningHtml, draftActions } from './agenda-planning-view.js';
@@ -18,7 +18,7 @@ import { characterPortraitSrc } from '../shared/portraits.js';
 import { isFeatureEnabled } from '../shared/features.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
 import { agendaSessionsFromDoc, agendaSessionTime, validAgendaTime, isAgendaSessionUpcoming } from '../shared/agenda-sessions.js';
-import { mergeRecurringPreset } from './agenda-utils.js';
+import { agendaMissionImage, agendaMissionSummary, mergeRecurringPreset } from './agenda-utils.js';
 import { isUsableSummary } from '../shared/dashboard-summary.js';
 import { AGENDA_DAYS, AGENDA_SLOTS, createAgendaPlan } from './agenda-plan.js';
 import { agendaClass as cls, agendaMarkup as markup, createAgendaView } from './agenda-view.js';
@@ -75,15 +75,20 @@ function groupModel(q, missions, chars) {
   const hidden = source?.visibleJoueurs === false && !STATE.isAdmin;
   const mission = hidden ? null : source;
   const titre = String(q.titre || q.nom || 'Groupe');
+  const roster = (Array.isArray(q.participants) ? q.participants : []).filter(Boolean).map(p => {
+    const charId = p.charId || p.characterId || '';
+    return { ...p, charId, uid:p.uid || chars.get(charId)?.uid || '' };
+  });
   const hash = String(q.id).split('').reduce((a, c) => (Math.imul(a, 31) + c.charCodeAt(0)) >>> 0, 0);
   return {
     id: q.id, titre, short: titre,
     mission: mission?.titre || mission?.nom || (!hidden && q.missionTitle) || '',
     missionId: !hidden && isFeatureEnabled('story') ? q.missionId : '',
-    cover: mission?.imageUrl || '', act: mission?.acte || '',
+    cover: mission?.imageUrl || '', coverId: mission?.thumb ? q.missionId : '', act: mission?.acte || '',
     lieu: q.lieu || mission?.lieu || '',
     c: GROUP_COLORS[hash % GROUP_COLORS.length],
-    members: _questParticipants(q).map(p => {
+    roster,
+    members: _questParticipants({ participants:roster }).map(p => {
       const c = chars.get(p.charId || p.characterId) || {};
       return { uid: p.uid, aliases: _ag.accounts.aliases(p.uid), nom: String(c.nom || p.nom || '?'), cl: c.classe || p.classe || '', photo: characterPortraitSrc(c) || characterPortraitSrc(p), photoX: c.photoX ?? p.photoX, photoY: c.photoY ?? p.photoY };
     }),
@@ -124,6 +129,38 @@ function html(id, value) {
   if (id === 'top') target.querySelectorAll('[data-a="mode"]').forEach(btn => {
     btn.setAttribute('data-nav-sub', MODE_SUB[btn.dataset.m]);
   });
+}
+function removeCover(img) {
+  img.closest('.' + cls('billboard'))?.classList.remove('theme-night');
+  img.remove();
+}
+function loadVisibleCovers(scope) {
+  scope.coverObserver?.disconnect();
+  const images = root().querySelectorAll('img[data-cover]:not([src])');
+  if (!images.length) return;
+  const current = img => _ag === scope && active() && img.isConnected
+    && scope.adventureId === getCurrentAdventureId() && scope.uid === STATE.user?.uid;
+  const load = async img => {
+    if (!current(img)) return;
+    const id = img.dataset.cover;
+    const art = await agendaMissionImage(scope.summaryGroups?.get(id), id, getDocDataSilent);
+    if (!current(img)) return;
+    if (art?.url && (!art.hidden || STATE.isAdmin)) img.src = art.url;
+    else removeCover(img);
+  };
+  if (typeof IntersectionObserver === 'undefined') return images.forEach(load);
+  scope.coverObserver ??= new IntersectionObserver((entries, observer) => {
+    for (const { target, isIntersecting } of entries) if (isIntersecting) {
+      observer.unobserve(target);
+      void load(target);
+    }
+  });
+  // Après un changement de groupe ou un vote, réutiliser l'image déjà
+  // demandée avant la prochaine peinture, sans attendre l'observateur.
+  for (const img of images) {
+    if (scope.summaryGroups?.get(img.dataset.cover)?.illustration) void load(img);
+    else scope.coverObserver.observe(img);
+  }
 }
 function hideTip() { el('tip')?.classList.remove(cls('on')); if (_ag) _ag.tip = null; }
 function placePop() {
@@ -192,6 +229,15 @@ function render({ force = false } = {}) {
   const overview = U.mode === 'sessions', calendar = U.mode === 'month';
   const planning = mj && U.mode === 'plan' && !U.slots;
   const groups = mj && (planning || overview) ? planningGroups(L) : [];
+  if (planning && U.requestedGroup && _ag.groupsLoaded) {
+    U.focus = groups.find(o => o.g.id === U.requestedGroup)?.g.id || null;
+    U.requestedGroup = '';
+    U.option = U.draft = null;
+    if (!U.focus) {
+      setRouteSub('agenda', MODE_SUB.plan, {replace:true});
+      showNotif('Ce groupe n’est plus actif. Choisis un groupe à planifier.', 'info');
+    }
+  }
   if (planning && !groups.some(o => o.g.id === U.focus)) {
     U.focus = groups[0]?.g.id || null;
     U.option = U.draft = null;
@@ -212,6 +258,7 @@ function render({ force = false } = {}) {
   }
   el('groups').hidden = !planning;
   html('groups', planning ? planningHtml(groups, L, V, ready) : '');
+  loadVisibleCovers(_ag);
   if (planning) {
     filterGroups();
     const rail = root().querySelector('.' + cls('plan-index'));
@@ -387,7 +434,7 @@ async function commitSessions(change, { undo = true } = {}) {
   } finally { scope.sessionWriting = false; }
 }
 const MODE_SUB = { sessions: 'seances', mine: 'mes-dispos', plan: 'planning', month: 'calendrier' };
-const modeFor = sub => sub === 'planning' ? (STATE.isAdmin ? 'plan' : 'mine') : sub === 'mes-dispos' ? 'mine' : sub === 'calendrier' ? 'month' : 'sessions';
+const modeFor = sub => sub === 'planning' || planningSelection(sub) ? (STATE.isAdmin ? 'plan' : 'mine') : sub === 'mes-dispos' ? 'mine' : sub === 'calendrier' ? 'month' : 'sessions';
 function meeting() {
   return sessionOverview(L, _ag, { uid: _ag.uid, isAdmin: V.isMJ(), selected: U.mode === 'month' ? U.monthKey : U.session,
     filter: U.filter, calendar: U.mode === 'month' });
@@ -431,17 +478,18 @@ function selectGroup(id, key = null) {
   U.draft = U.drawer = null;
   if (U.mode !== 'plan' || U.slots) selectMode('plan');
   else render();
+  setRouteSub('agenda', planningRoute(id), {replace:true});
   focusSection('.' + cls('plan-main'));
 }
 function openDraft(propose, { iso, slot } = {}) {
   const groups = planningGroups(L);
-  const gid = propose ? U.focus : (groups.find(o => o.rank === 1) || groups[0])?.g.id;
+  const gid = propose || (U.mode === 'plan' && !U.slots && U.focus) ? U.focus : (groups.find(o => o.rank === 1) || groups[0])?.g.id;
   if (!gid) return;
   const s = L.SLOT(slot);
   const date = iso || L.toIso(L.TODAY);
   Object.assign(U, { draft: { propose, date, slot:s.id, time:s.def, repeat:0 }, focus:gid,
     mode:'plan', slots:false, drawer:null, move:null, pop:null, armed:false, query:'' });
-  setRouteSub('agenda', MODE_SUB.plan);
+  setRouteSub('agenda', planningRoute(gid));
   render();
   focusSection('[data-draft="' + (propose ? 'date' : 'group') + '"]');
 }
@@ -451,7 +499,7 @@ function draftChange(field) {
   const prop = field.dataset.draft, value = field.value;
   if (prop === 'group') {
     if (!L.groups().some(g => g.id === value)) return;
-    U.focus = value; U.option = null; render(); return;
+    U.focus = value; U.option = null; setRouteSub('agenda', planningRoute(value), {replace:true}); render(); return;
   }
   if (prop === 'slot' && safeSlot(value)) {
     draft.slot = value;
@@ -635,6 +683,12 @@ const A = {
     if (!session || !mine || !_ag.myAvailLoaded || V.isMJ() || t.dataset.key !== L.keyOf(session) || !value || !validState(value)) return;
     changeAvailability(() => _setSlotVal(session.date, session.slot, value), 'Présence mise à jour');
   },
+  prepare: t => {
+    const { session } = meeting();
+    if (V.isMJ() && session && t.dataset.key === L.keyOf(session) && isAgendaSessionUpcoming(session, localDayKey())) {
+      return navigate('dashboard', { sub:preparationRoute(session) });
+    }
+  },
   brief: t => {
     const { session, shared } = meeting();
     if (shared && session?.questId && t.dataset.key === L.keyOf(session)) return navigate('dashboard', { sub: 'reprise/' + session.questId });
@@ -801,10 +855,13 @@ function installInput() {
     if (!active() || e.detail?.page !== 'agenda') return;
     e.preventDefault();
     U.session = sessionSelection(e.detail.sub);
+    U.requestedGroup = STATE.isAdmin && planningSelection(e.detail.sub);
+    if (U.requestedGroup) U.query = '';
     U.filter = '';
     selectMode(modeFor(e.detail.sub), true);
   });
   document.addEventListener('app:page-changed', e => {
+    if (e.detail?.page !== 'agenda') _ag?.coverObserver?.disconnect();
     if (e.detail?.page !== 'agenda' && _ag?.savePending) { clearTimeout(_ag.saveTimer); void _saveAvail(); }
   });
   window.addEventListener('pagehide', () => { if (_ag?.savePending) { clearTimeout(_ag.saveTimer); void _saveAvail(); } });
@@ -926,6 +983,7 @@ function installInput() {
 export default function renderAgendaPage() {
   const content = document.getElementById('main-content');
   if (!content) return;
+  _ag?.coverObserver?.disconnect();
   if (_ag?.savePending) { clearTimeout(_ag.saveTimer); void _saveAvail(); }
   const scope = _ag = {
     adventureId: getCurrentAdventureId(), uid: STATE.user?.uid, myAvail: { slots: {}, recurring: {} },
@@ -935,8 +993,9 @@ export default function renderAgendaPage() {
   const mj = STATE.isAdmin;
   const mode = modeFor(getRouteSub('agenda'));
   U = { role: mj ? 'mj' : 'player', mode, session: sessionSelection(getRouteSub('agenda')), weeks: agendaWeeks(), answers: new Map(), brush: 'ok', armed: false };
+  U.requestedGroup = mj && planningSelection(getRouteSub('agenda'));
   refreshView(); U.start = weekStart();
-  const sub = U.session ? getRouteSub('agenda') : MODE_SUB[mode];
+  const sub = U.session || U.requestedGroup ? getRouteSub('agenda') : MODE_SUB[mode];
   if (getRouteSub('agenda') !== sub) setRouteSub('agenda', sub, { replace: true });
   content.innerHTML = markup('<div id="ag-v2-root" class="root"><header class="hdr" id="ag-v2-hdr"><div id="ag-v2-top" class="top"></div></header>'
     + '<div id="ag-v2-wrap" class="wrap"><section id="ag-v2-sessions" class="sec" hidden></section><section id="ag-v2-groups" class="sec" hidden></section>'
@@ -944,6 +1003,9 @@ export default function renderAgendaPage() {
     + '<div id="ag-v2-scroll" class="cal-scroll" data-view-scroll-key="agenda-calendar"><div id="ag-v2-cal" class="cal"></div></div><div id="ag-v2-leg" class="leg"></div></section></div>'
     + '<div id="ag-v2-pop" class="pop" role="dialog" aria-label="Créneau" hidden></div><aside id="ag-v2-drw" class="drw" aria-label="Détails du groupe" hidden></aside>'
     + '<div id="ag-v2-tip" class="tip" role="tooltip"></div><div id="ag-v2-toast" class="toast" role="status" aria-live="polite"></div><div id="ag-v2-ghost" class="dnd-ghost" hidden></div></div>');
+  root().addEventListener('error', e => {
+    if (e.target.matches?.('img[data-cover]')) removeCover(e.target);
+  }, true);
   installInput(); renderSoon();
   // Réutiliser le flux déjà ouvert pour les notifications MJ. En accès
   // direct avant son premier instantané, garder le suivi limité à la page.
@@ -956,12 +1018,11 @@ export default function renderAgendaPage() {
   if (!getCachedCollection('story')?.length) {
     watchPageDoc('agenda-summary', 'settings', 'dashboardSummary', 'agenda', data => {
       if (_ag !== scope) return;
-      scope.summaryGroups = new Map((isUsableSummary(data) ? data.groups : []).map(g =>
-        [g.missionId, { titre:g.missionTitle, acte:g.act, imageUrl:g.missionThumb }]));
+      scope.summaryGroups = agendaMissionSummary(isUsableSummary(data) ? data.groups : [], scope.summaryGroups);
       renderSoon();
     });
   }
-  watchPageCollection('agenda-quests', 'quests', 'agenda', data => { if (_ag === scope) { scope.quests = data; renderSoon(); } });
+  watchPageCollection('agenda-quests', 'quests', 'agenda', data => { if (_ag === scope) { scope.quests = data; scope.groupsLoaded = true; renderSoon(); } });
   watchPageDoc('agenda-session', 'agenda_session', 'next', 'agenda', data => { if (_ag === scope) { scope.nextSession = data; renderSoon(); } });
 }
 PAGES.agenda = renderAgendaPage;

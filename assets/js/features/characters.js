@@ -1184,6 +1184,7 @@ function _buildBuildManagerHtml(c) {
       }).join('')}
     </div>
     <div class="ids-build-new">
+      <button type="button" class="ids-build-create" data-action="compareCharacterBuilds">${glyph('M3 19V9h6v10zM15 19V5h6v14z')} Laboratoire</button>
       <button type="button" class="ids-build-create" data-action="editBuildName">${glyph('M12 5v14M5 12h14')} Nouveau build</button>
       ${editor(null)}
       <small>Copie de « ${_esc(active?.name || 'Principal')} » : portrait, équipement et caractéristiques.</small>
@@ -1196,7 +1197,7 @@ function _cancelBuildEdit(btn, focus = true) {
   if (!box) return;
   box.querySelector('.ids-build-rename').hidden = true;
   box.classList.remove('is-editing');
-  if (focus) box.querySelector('.ids-build-edit,.ids-build-create')?.focus({ preventScroll:true });
+  if (focus) box.querySelector('.ids-build-edit,.ids-build-create[data-action="editBuildName"]')?.focus({ preventScroll:true });
 }
 
 function _editBuildName(btn) {
@@ -3064,6 +3065,13 @@ registerActions({
   deleteCharacterBuild:    (btn)    => deleteCharacterBuild(btn.dataset.id, btn.dataset.buildId),
 
   // Tabs
+  compareCharacterBuilds: async () => {
+    const c = charSession.getCurrentChar();
+    if (!c) return;
+    _closeIdentityPopover();
+    const {openBuildLab} = await import('./characters/build-lab.js');
+    if (STATE.currentPage === 'characters' && c === charSession.getCurrentChar()) openBuildLab(c,_weaponFormats || []);
+  },
   showCharTab:             (btn)    => showCharTab(btn.dataset.tab, btn),
   trainCharacter:          async () => {
     const c = charSession.getCurrentChar();

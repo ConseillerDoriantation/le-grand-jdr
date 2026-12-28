@@ -189,10 +189,12 @@ export function startDashboardSummaryMaintainer() {
   _bindEvents();
   _unsubs.push(subscribeDoc('settings', 'dashboardSummary', doc => {
     _stored = doc || null;
+    document.dispatchEvent(new Event('app:table-planning-changed'));
     if (_dirty) _schedule();
   }, { silent: true }));
   _unsubs.push(subscribeDoc('agenda_session', 'next', doc => {
     _data.agenda = doc;
+    document.dispatchEvent(new Event('app:table-planning-changed'));
     _schedule();
   }, { silent: true }));
   _checkTimer = setInterval(() => { if (!document.hidden) _observeLoadedSources(); }, SOURCE_CHECK_MS);

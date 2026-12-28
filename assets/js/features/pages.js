@@ -34,7 +34,6 @@ import { bastionQuestState, rememberBastionNews, bastionSignalSnapshot, bastionW
 import { bastionActivity } from '../shared/bastion-activity.js';
 import { timeAgo } from '../shared/relative-time.js';
 import { charSession } from '../shared/char-session.js';
-import { openAdventureSwitcher } from '../core/layout.js';
 import { formatGold, goldLabel, localDayKey } from '../shared/format.js';
 
 const renderCharSheet   = (...args) => charSession.renderSheet(...args);
@@ -1258,7 +1257,6 @@ registerActions({
   _dashRosterClear:      () => _dashUi?.clearRoster?.(),
   _dashRosterScope:      (btn) => _dashUi?.setRosterScope?.(btn.dataset.scope),
   _dashRosterPick:       (input) => _dashUi?.setRosterScope?.(input.value),
-  openAdventureSwitcher: ()    => openAdventureSwitcher(),
 
 
 });

@@ -1,3 +1,4 @@
+import { adminHeading, adminSymbol } from './admin-ui.js';
 import { registerActions } from '../core/actions.js';
 import { openModal, closeModalDirect, setModalCloseGuard } from './modal.js';
 import { showNotif } from './notifications.js';
@@ -102,9 +103,9 @@ function _rowHtml(item, index) {
     ${plural}
     <span class="rka-count" title="${_esc(_countLabel(count, config.item))}">${count}</span>
     <span class="rka-actions">
-      <button type="button" data-action="_rkaMove" data-id="${_esc(item.id)}" data-dir="-1" ${index === 0 ? 'disabled' : ''} title="Monter" aria-label="Monter">↑</button>
-      <button type="button" data-action="_rkaMove" data-id="${_esc(item.id)}" data-dir="1" ${index === _state.draft.length - 1 ? 'disabled' : ''} title="Descendre" aria-label="Descendre">↓</button>
-      <button type="button" class="delete" data-action="_rkaDelete" data-id="${_esc(item.id)}" ${_state.draft.length <= 1 ? `disabled title="Il faut au moins ${config.fem ? 'une' : 'un'} ${config.noun[0]}"` : 'title="Supprimer"'} aria-label="Supprimer">×</button>
+      <button type="button" data-action="_rkaMove" data-id="${_esc(item.id)}" data-dir="-1" ${index === 0 ? 'disabled' : ''} title="Monter" aria-label="Monter ${_esc(item.label)}">${adminSymbol('chevron')}</button>
+      <button type="button" data-action="_rkaMove" data-id="${_esc(item.id)}" data-dir="1" ${index === _state.draft.length - 1 ? 'disabled' : ''} title="Descendre" aria-label="Descendre ${_esc(item.label)}">${adminSymbol('chevron')}</button>
+      <button type="button" class="delete" data-action="_rkaDelete" data-id="${_esc(item.id)}" ${_state.draft.length <= 1 ? `disabled title="Il faut au moins ${config.fem ? 'une' : 'un'} ${config.noun[0]}"` : 'title="Supprimer"'} aria-label="Supprimer ${_esc(item.label)}">${adminSymbol('trash')}</button>
     </span>
   </article>`;
 }
@@ -422,7 +423,9 @@ export async function openCatalogAdmin(config) {
     reassign: [],
     saving: false,
   };
-  openModal('', `<div class="rka" style="--rka-accent:${_esc(config.accent || config.palette[0])}"><header class="rka-head"><span class="rka-head-icon">${_esc(config.icon)}</span><div><h2>${_esc(config.title)}</h2><small>${_esc(config.sub)}</small></div><span class="rka-spacer"></span><button type="button" class="rka-close" data-action="_rkaClose" aria-label="Fermer">×</button></header><div class="rka-body"><main class="rka-main" id="rka-main">${_mainHtml()}</main><aside class="rka-preview" id="rka-preview">${_previewHtml()}</aside></div><footer class="rka-footer" id="rka-footer">${_footerHtml()}</footer></div>`);
+  openModal(config.title, `<div class="rka" data-mj-dialog style="--rka-accent:${_esc(config.accent || config.palette[0])}">
+    ${adminHeading(({ rarity: 'star', achievements: 'trophy', bestiary: 'paw' })[config.kind] || 'book', config.title, config.sub, 'data-action="_rkaClose"')}
+    <div class="rka-body"><main class="rka-main" id="rka-main">${_mainHtml()}</main><aside class="rka-preview" id="rka-preview">${_previewHtml()}</aside></div><footer class="rka-footer" id="rka-footer">${_footerHtml()}</footer></div>`);
   setModalCloseGuard(_guardClose);
   _mountSortable();
 }

@@ -1,3 +1,42 @@
+# Console MJ · réglages, demandes et registre — 23 décembre 2026
+
+## À traiter · liste en pleine largeur
+
+- Plus de fiche ouverte par défaut. Les sorts se déplient sur place ; les vérifications ont leur propre filtre. Les notes non envoyées restent attachées au sort pendant la navigation entre onglets de la console.
+- Démonstration locale, sans données réelles : liste standard, 21 demandes et noms longs et file vide. La barre commune reste en place. Vérifications de largeur de 320 à 1 920 px, dont deux modes paysage.
+- Relecture depuis Joueurs puis Retour : « Brume 6 » retrouve sa hauteur (358 px), le filtre « Avec une demande » et la recherche « Will ». Validation groupée de « brume 1 » : 7 sorts validés, 12 autres sorts et 2 vérifications conservés. Refus avec note, navigation clavier et reprise du brouillon contrôlés. 2 322 tests réussis.
+
+## Historique : correctif du bandeau et de la navigation
+
+- Réglages → À traiter → Joueurs → Avec une demande → Tous : les positions du bandeau, des trois onglets et du champ de recherche sont identiques avant et après chaque clic. Contrôle sur 390 × 844, 1 024 × 768, 1 280 × 720 et 1 920 × 1 080. Aucun défilement de la fenêtre ni débordement horizontal constaté.
+- L’ancienne disposition (détail à gauche, file à droite) a été remplacée par la liste décrite ci-dessus. La colonne d’aperçu reste réservée aux réglages.
+- Vérifiés aussi : Retour et Avance, recherche sans résultat, aventure sans demandes, thème clair, pseudo long et mode paysage. 2 317 tests réussis, dont deux nouveaux contrôles de navigation. Les comparaisons ci-dessous décrivent la version initiale, avant cette harmonisation.
+
+## Références et comparaison
+
+Les trois écrans utilisent les modules de Grimorium et une aventure locale de démonstration. La connexion à Firestore est remplacée par des données en mémoire. Les portraits de test viennent des images du projet, et non des personnages dessinés dans les maquettes. Les comparaisons ont été faites en local, sans dépendance pour le site déployé.
+
+- Accueil, proposition 3 : recherche et groupes, 1:1.
+- À traiter, proposition 1 : détail, 1:1. Sélectionner « Lance de givre » pour contrôler les chiffres 3 PM, 6 cases et 1 ennemi.
+- Joueurs, proposition 2 : ligne dépliée, 1:1. Pour comparer les mêmes lignes, trier par inscription et déplier William. Par défaut, le registre reste alphabétique.
+- Captures côte à côte : référence à gauche, interface rendue à droite. Chaque maquette de 1 487 × 1 058 px est comparée au même nombre de pixels CSS (1:1), avec réduction commune à 41 % pour la vue entière. Les contrôles de détail conservent 100 %. Pas d’image de maquette utilisée comme fond du site.
+
+## Écarts et corrections
+
+- P0 : aucun blocage du parcours sur la version vérifiée. Aucune modification des droits ni des données réelles.
+- P1 : la préférence globale réinjectait le nom recherché dans les réglages au chargement suivant. Identifiants séparés et filtres gérés par la console. Vérifié « William » → rechargement sur l’accueil : les six familles restent présentes. Les flèches étaient neutralisées par une modale déjà refermée. La vérification porte maintenant sur son ouverture effective, retestée avec les règles de personnage.
+- P1 : les chevrons et les actions pouvaient passer sous la messagerie et la barre mobile. La vue étroite empile liste et détail, avec retour explicite, marge à droite et réserve basse. À 390 × 844, après défilement, « Relire la fiche » et « Valider le sort » sont visibles au-dessus de la navigation.
+- P2 : suppression du double retrait et du cadre autour du titre non interactif. Les actions au clavier conservent leur indicateur de focus. Après ajustement, le titre, la barre de recherche et les séparateurs du registre sont à la hauteur de la référence. Le portrait du détail est de 92 px à pleine largeur. Les comptes et personnages gardent des portraits circulaires distincts et les personnages leur cadrage.
+- Différences voulues : en-tête, navigation, logo, police Inter avec repli système et pictogrammes de l’application conservés. Palette du thème actif, compteur ambre et surbrillance menthe. Les commandes groupées, les calculs des sorts, l’adresse et l’inscription du compte déplié restent disponibles. Les zones de contenu peuvent donc être plus hautes que dans les exemples. Le champ des demandes indique précisément son périmètre.
+
+## Vérifications
+
+- Portable, téléphone, jour, compte long et plusieurs personnages et aventure sans demandes ni portraits. Aucun débordement horizontal constaté sur les vues mesurées. Aucun message d’erreur dans la console du navigateur pour les parcours contrôlés.
+- Les 15 outils ouvrent leur fenêtre. Vérifications : épinglage et rechargement, recherche sans accents, demande ciblée et retour, tri, filtre, validation directe et groupée, relecture puis décision, ouverture de la nouvelle fiche liée à Camille et réparation du jeton de Gunnar. Le compteur de requêtes simulées vers les comptes et aventures reste à six avant et après réparation, sans prétendre mesurer les lectures facturées du projet.
+- 2 315 tests réussis, dont six nouveaux tests du modèle de la console. Lint ciblé, vérifications CSS et espaces passés.
+
+final result: passed
+
 # VTT · Lanceur de dés, maquette 1 — 22 décembre 2026
 
 ## Comparaison visuelle

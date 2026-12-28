@@ -33,7 +33,7 @@ import { _live, tokenDisplayName } from './vtt-effective.js';
 import { turnParticipants, creatureLineup, sceneRoster, sceneTokenSearch, tokenActiveEffects } from './vtt-token-visual.js';
 import { _renderDicePanel } from './vtt-dice.js';
 import { _vttPanelError } from './vtt-utils.js';
-import { tokenPlayerNames, controlledCharacterTokens, invocableCharacterTokens, resolveVttRollActor, VTT_ROLL_WITHOUT_TOKEN } from './vtt-token-control.js';
+import { tokenPlayerNames, charactersWithoutPawn, controlledCharacterTokens, invocableCharacterTokens, resolveVttRollActor, VTT_ROLL_WITHOUT_TOKEN } from './vtt-token-control.js';
 import { controlRelay, relaySelector } from '../../shared/control-relay.js';
 import {
   _creaturePlays, creatureAuraPreview, creatureAimPreview, _canControlToken, _npcCombat, _tokenStatMod, terrainToken, terrainExposure, _conditionStatRollMode, _manualBuffVal, _signed,
@@ -482,6 +482,8 @@ function _sceneRoster(el, multi = false) {
   const canInvoke = page && !STATE.isAdmin && invocableCharacterTokens(
     VS.tokens, page.id, token => _canControlToken(token),
   ).length > 0;
+  const canRequest = page && !STATE.isAdmin && !count && !canInvoke &&
+    charactersWithoutPawn(VS.characters,VS.tokens,STATE.user?.uid,page.id).length > 0;
   const now = Date.now();
   const sorted = sceneRoster(tokens, page?.id, tokenDisplayName);
   const sceneGroups = [
@@ -529,6 +531,7 @@ function _sceneRoster(el, multi = false) {
       : multi ? '<p>Déplace un pion pour déplacer la sélection.</p>' : ''}
     ${!count ? `<p>${!page ? 'Aucune scène active.' : STATE.isAdmin ? 'Place les personnages et les créatures sur la carte.' : canInvoke ? 'Place ton personnage sur la carte pour accéder à sa fiche.' : 'Aucun personnage à contrôler sur cette scène.'}</p>` : ''}
     ${canInvoke ? `<button type="button" class="vtt-empty-invoke" data-vtt-fn="_vttInvokeMyToken">${_insIcon('plus')} Placer mon personnage</button>` : ''}
+    ${canRequest ? `<button type="button" class="vtt-empty-invoke" data-vtt-fn="_vttMyTeam">Demander mon pion</button>` : ''}
     ${searchable ? '<input type="search" id="vtt-roster-search" autocomplete="off" placeholder="Nom, numéro, joueur…" aria-label="Filtrer les pions de la scène">' : ''}
     <div class="vtt-roster-scroll"></div>
     <p data-roster-empty role="status" hidden>Aucun pion ne correspond.</p>
@@ -913,6 +916,13 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
     _activeConds.map(({ cond }) => ({ ...cond, effects: { ...(CONDITION_BY_ID[cond.id]?.effects || {}), ...(cond.effects || {}) } })),
     _activeBuffs.map(({ buff }) => buff),
   );
+  const _tileItems = [
+    ..._activeConds.map(({ cond }) => { const lib = CONDITION_BY_ID[cond.id] || {}; const remaining = effectTurnsLeft(cond, _r); return { icon:lib.icon || '❓', label:lib.label || cond.id, remaining, tone:tokenEffectTone({ kind:'condition', effects:{ ...(lib.effects || {}), ...(cond.effects || {}) } }) }; }),
+    ..._activeBuffs.map(({ buff }) => ({ type:buff.type, icon:buff.icon, label:buff.type === 'ca' ? _buffDetail(buff) : buff.sortLabel || buff.label || _BUFF_LABEL[buff.type] || 'Effet', remaining:effectTurnsLeft(buff, _r), tone:tokenEffectTone({ ...buff, kind:'effect' }) })),
+  ];
+  _tileItems.sort((a,b) => Number(b.remaining === 1) - Number(a.remaining === 1));
+  const expiring = _tileItems.filter(item => item.remaining === 1).map(item => item.label);
+  const deadline = expiring.length ? 'Dernier tour : ' + expiring.join(' · ') : '';
   const _effectsHtml = _insTab !== 'effets' ? '' : (() => {
     const rows = _activeConds.map(({ cond, index }) => {
       const baseLib = CONDITION_BY_ID[cond.id] || { label: cond.id, icon: '❓', color: '#888', desc: '' };
@@ -957,7 +967,7 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
     </div>` : '';
     const empty = `<div class="vtt-effect-empty"><b>Aucun état ni effet</b><span>${STATE.isAdmin ? 'Ajoute un état depuis la liste ou applique un sort.' : 'Rien n’affecte ce token pour le moment.'}</span></div>`;
     const grounds = terrainExposure(t).map(({zone,detail,lib}) => `<div class="vtt-effect-body"><b>${_esc(zone.label)} · ${_esc(lib.label)}</b><p>${_esc(detail)}</p></div>`).join('');
-    return `${grounds}${_effectSummary.length ? `<section class="vtt-ins-drawer-section"><div class="vtt-ins-section-heading"><span>Ce que ça change</span></div><div class="vtt-effect-impact">${_effectSummary.map(item => `<span class="${item.tone}">${_esc(item.label)}</span>`).join('')}</div></section>` : ''}
+    return `${deadline ? `<p class="vtt-expiring">${_esc(deadline)}</p>` : ''}${grounds}${_effectSummary.length ? `<section class="vtt-ins-drawer-section"><div class="vtt-ins-section-heading"><span>Ce que ça change</span></div><div class="vtt-effect-impact">${_effectSummary.map(item => `<span class="${item.tone}">${_esc(item.label)}</span>`).join('')}</div></section>` : ''}
       ${picker}<section class="vtt-ins-drawer-section"><div class="vtt-effect-list">${rows || empty}</div></section>`;
   })();
 
@@ -1094,16 +1104,12 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
     </button>` : !STATE.isAdmin && t.type === 'enemy' ? `<button type="button" class="vtt-observed-ca ${caTone}" title="CA estimée : ${_esc(defenseCaption(ld))}" ${t.beastId ? `data-ins-anchor="stats" data-vtt-fn="_vttInsTab" data-vtt-args="stats" aria-expanded="${_insTab === 'stats'}"` : 'disabled'}>
       ${_insIcon('shield')}<span>CA</span>${shownArmor}
     </button>` : '';
-  const _tileItems = [
-    ..._activeConds.map(({ cond }) => { const lib = CONDITION_BY_ID[cond.id] || {}; const remaining = effectTurnsLeft(cond, _r); return { icon:lib.icon || '❓', label:lib.label || cond.id, remaining, tone:tokenEffectTone({ kind:'condition', effects:{ ...(lib.effects || {}), ...(cond.effects || {}) } }) }; }),
-    ..._activeBuffs.map(({ buff }) => ({ type:buff.type, icon:buff.icon, label:buff.type === 'ca' ? _buffDetail(buff) : buff.sortLabel || buff.label || _BUFF_LABEL[buff.type] || 'Effet', remaining:effectTurnsLeft(buff, _r), tone:tokenEffectTone({ ...buff, kind:'effect' }) })),
-  ];
   const _shownTiles = _tileItems.length > 4 ? _tileItems.slice(0, 3) : _tileItems;
   const _tile = item => `<span class="vtt-effect-tile ${item.tone}" title="${_esc(item.label)} · ${item.remaining == null ? 'sans fin' : item.remaining === 1 ? 'dernier tour' : `${item.remaining} tours`}">${effectIcon(item.type, item.icon)}${item.remaining != null ? `<em class="${item.remaining === 1 ? 'last' : ''}">${Math.max(1, item.remaining)}</em>` : ''}</span>`;
   const compactCount = _tileItems.length > 1
     ? `${_tileItems.length > 2 ? `<span class="vtt-effect-tile more compact">+${_tileItems.length - 1}</span>` : ''}<span class="vtt-effect-tile more total">${_insIcon('effects')}${_tileItems.length}</span>` : '';
   const _effectAnchor = _tileItems.length
-    ? `<button type="button" class="vtt-fiche-effects${_insTab === 'effets' ? ' active' : ''}" style="--tile-count:${Math.min(4, _tileItems.length)}" data-ins-anchor="effets" data-vtt-fn="_vttInsTab" data-vtt-args="effets" aria-expanded="${_insTab === 'effets'}" aria-label="États et effets : ${_tileItems.length}">${_shownTiles.map(_tile).join('')}${_tileItems.length > 4 ? `<span class="vtt-effect-tile more">+${_tileItems.length - 3}</span>` : ''}${compactCount}</button>`
+    ? `<button type="button" class="vtt-fiche-effects${_insTab === 'effets' ? ' active' : ''}" style="--tile-count:${Math.min(4, _tileItems.length)}" data-ins-anchor="effets" data-vtt-fn="_vttInsTab" data-vtt-args="effets" aria-expanded="${_insTab === 'effets'}" title="${_esc(deadline || 'États et effets')}" aria-label="États et effets : ${_tileItems.length}${deadline ? '. '+_esc(deadline) : ''}">${_shownTiles.map(_tile).join('')}${_tileItems.length > 4 ? `<span class="vtt-effect-tile more">+${_tileItems.length - 3}</span>` : ''}${compactCount}</button>`
     : (STATE.isAdmin ? `<button type="button" class="vtt-fiche-effects add${_insTab === 'effets' ? ' active' : ''}" data-ins-anchor="effets" data-vtt-fn="_vttInsTab" data-vtt-args="effets" aria-expanded="${_insTab === 'effets'}" title="Ajouter un état"><span class="vtt-effect-tile add">${_insIcon('plus')}</span><b>État</b></button>` : '');
   const _tactic = _readouts || _effectAnchor ? `<div class="vtt-fiche-tactic">${_readouts}${_effectAnchor}</div>` : '';
   const journalOpen = !STATE.isAdmin && t.beastId && document.querySelector('.vtt-notebook:not(.is-mini)')?.dataset.creature === t.beastId;
@@ -1162,12 +1168,15 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
     && turn.pageId === t.pageId && _canControlToken(turn);
   const mismatch = myTurn && turn.id !== t.id;
   const turnLabel = isTurnFinished(t, VS.session?.combat) ? 'Tour terminé' : t.id === turn?.id ? (myTurn ? 'Ton tour' : 'Tour actif') : mismatch ? 'Hors tour' : '';
-  const actorLabel = _esc(turnLabel ? [turnLabel, playerName].filter(Boolean).join(' · ')
-    : [playerName, actorType].filter(Boolean).join(' · '));
+  const delegated = !STATE.isAdmin && _ctrl && _char?.uid && _char.uid !== STATE.user?.uid;
+  const actorLabel = _esc(delegated
+    ? [turnLabel, 'Délégué', _char.ownerPseudo || playerName].filter(Boolean).join(' · ')
+    : turnLabel ? [turnLabel, playerName].filter(Boolean).join(' · ')
+      : [playerName, actorType].filter(Boolean).join(' · '));
   const _summary = `<div class="vtt-fiche-id" style="--c:${_camp}">
       <div class="vtt-who-av">${img ? `<img src="${_esc(img)}" alt="">` : `<span>${icon}</span>`}${t.visible === false ? `<i class="vtt-who-hidden" title="Masqué aux joueurs">${_insIcon('eyeoff')}</i>` : ''}</div>
       <div class="vtt-fiche-main">
-        <div class="vtt-who-b">${_ctrl ? `<small class="vtt-actor-label${mismatch ? ' is-other-turn' : ''}" title="${actorLabel}">${actorLabel}</small>` : ''}<span class="vtt-who-name">${_esc(ld.displayName ?? t.name)}</span>${relay ? `<span class="vtt-relay-label" title="Passer le relais dans Statistiques">${relay.active.mine ? 'À toi' : _esc(relay.active.label)}</span>` : ''}${buildSelect(relayCharacter)}</div>
+        <div class="vtt-who-b">${_ctrl ? `<small class="vtt-actor-label${delegated ? ' is-delegated' : ''}${mismatch ? ' is-other-turn' : ''}" title="${actorLabel}">${actorLabel}</small>` : ''}<span class="vtt-who-name">${_esc(ld.displayName ?? t.name)}</span>${relay ? `<span class="vtt-relay-label" title="Passer le relais dans Statistiques">${relay.active.mine ? 'À toi' : _esc(relay.active.label)}</span>` : ''}${buildSelect(relayCharacter)}</div>
         <div class="vtt-bars vtt-bars--compact">
           ${_resource('PV', 'points de vie', hp, hpm, Math.round(rat * 100), hpCol)}
           ${(_ctrl && _pm !== null && _pmMax !== null) ? _resource('PM', 'points de mana', _pm, _pmMax, _pmMax > 0 ? Math.round(Math.max(0, _pm) / _pmMax * 100) : 0, '#7b87f5') : ''}

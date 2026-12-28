@@ -5,7 +5,12 @@ import { agendaSessionTime } from '../shared/agenda-sessions.js';
 
 export const icon = (id, size = 18) => `<svg width="${size}" height="${size}" aria-hidden="true"><use href="./assets/img/icons.svg#icon-${id}"/></svg>`;
 export const clockTime = x => agendaSessionTime(x).replace(':', ' h ');
-export const cover = group => group?.cover ? `<img src="${_esc(group.cover)}" data-cover alt="" decoding="async" loading="lazy">` : '';
+export function cover(group) {
+  // Réserver la place de l’illustration, sans étirer la vignette du résumé.
+  if (!group?.cover && !group?.coverId) return '';
+  const source = group.cover ? `src="${_esc(group.cover)}" data-cover` : `data-cover="${_esc(group.coverId)}"`;
+  return `<img ${source} alt="" decoding="async" loading="lazy">`;
+}
 export const face = (member, name) => `<span class="guest-face" aria-hidden="true">${characterPortraitContent(member || {}, {
   fallbackText: String(name || '?').slice(0, 1), fallbackTag: 'b',
 })}</span>`;

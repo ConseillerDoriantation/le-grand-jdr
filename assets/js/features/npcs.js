@@ -2789,12 +2789,13 @@ function _mjEditField(id, field) {
 
 export async function deleteNpc(id) {
   try {
-    if (!await confirmModal('Supprimer ce PNJ et toutes ses affinités ?', { title: 'Confirmation de suppression' })) return false;
     const snapshot = _npcs.find(n => n.id === id);
-    if (!snapshot) return false;
-    await deleteFromCol('npcs', id);
+    if (!snapshot || !STATE.isAdmin) return false;
     const toDelete = _affiPerso.filter(a => a.npcId === id);
-    await Promise.all(toDelete.map(a => deleteFromCol('npc_affinites', a.id)));
+    if (!await confirmModal(`Supprimer <b>${_esc(snapshot.nom || 'ce PNJ')}</b> et ses affinités (${toDelete.length}) ? Le tout restera récupérable 7 jours dans la corbeille de ce navigateur.`, { title:'Supprimer le PNJ',confirmLabel:'Supprimer',danger:true })) return false;
+    const { trashRecord, recoverEntry } = await import('../shared/recovery.js');
+    if (!_npcs.includes(snapshot)) return false;
+    const entry = await trashRecord('npcs',id);
     _npcs      = _npcs.filter(n => n.id !== id);
     _affiPerso = _affiPerso.filter(a => a.npcId !== id);
     if (_activeId === id) _activeId = _npcs[0]?.id || null;
@@ -2804,12 +2805,8 @@ export async function deleteNpc(id) {
       action: {
         label: '↶ Annuler',
         onClick: async () => {
-          const npcData = { ...snapshot }; delete npcData.id;
-          await saveDoc('npcs', id, npcData);
-          await Promise.all(toDelete.map(async affinity => {
-            const affinityData = { ...affinity }; delete affinityData.id;
-            await saveDoc('npc_affinites', affinity.id, affinityData);
-          }));
+          const {skipped} = await recoverEntry(entry);
+          if (STATE.currentPage !== 'npcs' || skipped) return;
           if (!_npcs.some(n => n.id === snapshot.id)) _npcs.push(snapshot);
           toDelete.forEach(affinity => {
             if (!_affiPerso.some(item => item.id === affinity.id)) _affiPerso.push(affinity);

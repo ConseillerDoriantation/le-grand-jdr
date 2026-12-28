@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  prepChoice, prepMenu, prepScope, previousPrep, readPrep, rememberPrep, updatePrep,
+  prepChoice, prepMenu, prepScope, previousPrep, readPrep, rememberPrep, updatePrep, prepFile, parsePrepFile,
 } from '../assets/js/shared/campaign-prep.js';
 
 function fakeStorage() {
@@ -29,6 +29,26 @@ const meeting = (date, slot = 's') => prepChoice({group, session:{questId:group.
 const today = meeting('2026-12-22');
 const later = meeting('2026-12-24');
 const scope = prepScope('aventure', 'mj');
+
+test('transfert privé : séance exacte, aucune URL importée et aucune écriture si le carnet a changé', () => {
+  const item = {note:'Ne pas montrer', tasks:[{text:'Porte',done:true}], scene:{id:'s-1',name:'Entrée',image:'https://exemple.fr/secret'}};
+  const file = prepFile('aventure',today.key,item);
+  assert.doesNotMatch(file,/https|image/);
+  const input = JSON.parse(file);
+  input.scene.image = 'https://exemple.fr/inconnu';
+  const prep = parsePrepFile(JSON.stringify(input),'aventure',today.key);
+  assert.deepEqual(prep.scene,{id:'s-1',name:'Entrée'});
+  assert.throws(() => parsePrepFile(file,'autre',today.key));
+  assert.throws(() => parsePrepFile(file,'aventure',later.key));
+  input.scene.id = '../autre';
+  assert.throws(() => parsePrepFile(JSON.stringify(input),'aventure',today.key));
+  const before = JSON.stringify(readPrep(scope,today.key));
+  assert.ok(updatePrep(scope,today,{type:'import',prep,before}).ok);
+  assert.deepEqual(readPrep(scope,today.key),prep);
+  updatePrep(scope,today,{type:'note',text:'Changement concurrent'});
+  assert.ok(updatePrep(scope,today,{type:'import',prep,before}).stale);
+  assert.equal(readPrep(scope,today.key).note,'Changement concurrent');
+});
 
 test('prépa MJ : compatibilité avec les notes du tableau de bord, les créneaux et les groupes sans date', () => {
   const original = { note:'Passage secret', scene:{ id:'x', name:'Crypte' }, tasks:[] };

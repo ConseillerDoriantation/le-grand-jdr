@@ -198,7 +198,7 @@ export async function _vttSetTurnTimer(command) {
 }
 
 let _resolvingRound = false;
-async function _changeCombat(apply) {
+async function _changeCombat(apply, startSession) {
   // Seul le stockage éphémère du terrain peut avancer un tour en solo.
   const allowed = () => STATE.isAdmin || (db.training === true && apply === _nextRound);
   if (!allowed() || _resolvingRound) return;
@@ -211,6 +211,8 @@ async function _changeCombat(apply) {
     const onTable = () => allowed() && roster === VS.tokens &&
       adventure === STATE.adventure?.id && user === STATE.user?.uid;
     const session = VS.session?.combat;
+    const live = !!VS.session?.live, sessionKey = VS.session?.statsSessionKey;
+    if (startSession && (session?.active || live)) return;
     // Un arrêt ne touche qu'à la session. Si les PV d’un pion déjà présent
     // manquent, ne pas charger la réserve pour un changement refusé d’avance.
     const stopping = apply === _toggleCombat && session?.active;
@@ -220,15 +222,21 @@ async function _changeCombat(apply) {
     const current = VS.session?.combat;
     if (!onTable() || session?.active !== current?.active || session?.round !== current?.round
       || session?.turnEpoch !== current?.turnEpoch || session?.effectRound !== current?.effectRound) return;
+    // Un autre MJ a pu ouvrir / clore la séance pendant le chargement des pions.
+    if (apply === _toggleCombat && !stopping &&
+        (live !== !!VS.session?.live || sessionKey !== VS.session?.statsSessionKey)) {
+      showNotif('La séance a changé. Vérifie son état avant de lancer le combat.', 'info');
+      return;
+    }
     if (pending && apply === _nextRound && !_roundReady(effectRound(current)+1)) return;
-    await apply(onTable);
+    await apply(onTable, startSession);
   } finally { _resolvingRound = false; }
 }
 
-export function _vttToggleCombat() { return _changeCombat(_toggleCombat); }
+export function _vttToggleCombat(startSession) { return _changeCombat(_toggleCombat, startSession); }
 export function _vttNextRound() { return _changeCombat(_nextRound); }
 
-async function _toggleCombat(onTable) {
+async function _toggleCombat(onTable, startSession) {
   if (!STATE.isAdmin) return;
   VS.session ||= {};
   const active=!VS.session?.combat?.active;
@@ -245,7 +253,11 @@ async function _toggleCombat(onTable) {
     ...(epoch != null ? { turnEpoch: epoch } : {}),
   };
   try {
-    await setDoc(_sesRef(),{combat:next},{merge:true});
+    // En démarrage commun, le premier round fait partie du même lot que
+    // la séance et sa pastille. Aucun reset si le lot n'a pas été validé.
+    if (startSession) {
+      if (!active || !await startSession(next)) return;
+    } else await setDoc(_sesRef(),{combat:next},{merge:true});
   } catch (error) {
     console.warn('[vtt] changement de combat', error);
     showNotif('Impossible de modifier le combat.', 'error');
@@ -273,7 +285,7 @@ async function _toggleCombat(onTable) {
     const failed = await _commitTokenOps(ops, onTable);
     if (!onTable()) return;
     if (failed.size) showNotif(`Combat démarré, mais réinitialisation incomplète sur ${failed.size} pion(s).`,'error');
-    else showNotif('Combat démarré.', 'success');
+    else showNotif(startSession ? 'Séance et combat démarrés.' : 'Combat démarré.', 'success');
   } else showNotif('Combat terminé.','success');
 }
 function _periodicEffects(t, turn) {

@@ -1,6 +1,6 @@
 // Séances et vue mensuelle : même sélection, mêmes droits, mêmes présences.
 import { _esc as esc, plural } from '../shared/html.js';
-import { ATTENDANCE, campaignCalendar, pendingRespondents } from '../shared/campaign-session.js';
+import { ATTENDANCE, campaignCalendar, pendingRespondents, invitationNote } from '../shared/campaign-session.js';
 import { isAgendaSessionUpcoming } from '../shared/agenda-sessions.js';
 import { localDayKey } from '../shared/format.js';
 import { icon, cover, face, fullDay, monthLabel, clockTime, statusIcon } from './agenda-ui.js';
@@ -39,10 +39,10 @@ const day = x => new Date(x.date + 'T12:00:00');
 const confirmed = people => people.filter(p => p.answer === 'ok').length;
 const groupTitle = (plan, x) => plan.group(x.questId)?.titre || x.questTitle || 'Séance';
 
-function guest({ name, player, answer }, vertical, ready) {
+function guest({ name, player, answer }, ready) {
   const character = player?.nom && player.nom !== name ? player.nom : '';
   return `<li title="${esc([name, character].filter(Boolean).join(' · '))}">
-    ${face(player, name)}<div><b>${esc(name)}</b>${vertical && character ? `<small>${esc(character)}</small>` : ''}</div>
+    ${face(player, name)}<div><b>${esc(name)}</b>${character ? `<small>${esc(character)}</small>` : ''}</div>
     <span class="guest-state" data-state="${answer}">${statusIcon(answer)}${ready ? ATTENDANCE[answer] || 'En attente' : 'Chargement…'}</span>
   </li>`;
 }
@@ -51,20 +51,24 @@ function attendance({ mine, people, pending, session, shared }, plan, view, read
   const key = esc(plan.keyOf(session)), mj = view.isMJ();
   const current = isAgendaSessionUpcoming(session, localDayKey(plan.TODAY));
   const reply = current && mine && !mj ? `<div class="response"><b>Ta présence</b>
-    <div class="meeting-options">${['ok','maybe','no'].map(v => `<button type="button" data-a="attendance" data-key="${key}" data-v="${v}" aria-pressed="${mine.answer === v}" ${ready ? '' : 'disabled'}>${statusIcon(v)}${ATTENDANCE[v]}</button>`).join('')}</div></div>` : '';
+    <div class="meeting-options">${Object.keys(ATTENDANCE).map(v => `<button type="button" data-a="attendance" data-key="${key}" data-v="${v}" aria-pressed="${mine.answer === v}" ${ready ? '' : 'disabled'}>${statusIcon(v)}${ATTENDANCE[v]}</button>`).join('')}</div></div>` : '';
   const total = confirmed(people);
-  const count = ready ? `${vertical ? total : plural(total, 'présence')} sur ${people.length}` : 'Chargement des présences…';
+  const group = plan.group(session.questId);
+  const note = invitationNote(group?.roster || plan.members(group), people, plan.sameUid);
+  const count = ready ? `${vertical ? total : plural(total, 'présence')} sur ${plural(people.length, 'invité')}` : 'Chargement des présences…';
   const link = plan.group(session.questId)?.missionId ? `<button type="button" class="text-link" data-a="mission" data-key="${key}">Voir la mission ${icon('arrow-up-right')}</button>` : '';
   const exportBtn = mj || mine ? `<button type="button" class="cal-link" data-a="ics" data-key="${key}">${icon('calendar')}${vertical ? 'Exporter dans le calendrier' : 'Exporter (.ics)'}</button>` : '';
+  const prepare = mj && current ? `<button type="button" class="meeting-primary" data-a="prepare" data-key="${key}">${icon('book')}Préparer la séance</button>` : '';
   const remind = mj && ready && current && pending.length
-    ? `<button type="button" class="meeting-primary" data-a="reminder" data-key="${key}" title="${esc(view.names(pending.map(p => p.name)))}">${icon('bell')}Relancer ${pending.length === 1 ? esc(pending[0].name) : `les ${pending.length} joueurs`}</button>` : '';
+    ? `<button type="button" class="cal-link" data-a="reminder" data-key="${key}" title="${esc(view.names(pending.map(p => p.name)))}">${icon('bell')}Relancer ${pending.length === 1 ? esc(pending[0].name) : `les ${pending.length} joueurs`}</button>` : '';
   const move = mj && current ? `<button type="button" class="cal-link" data-a="move-start" data-key="${key}">${icon('arrows-exchange')}${vertical ? 'Déplacer la séance' : 'Déplacer'}</button>` : '';
   const manage = mj ? `<button type="button" class="ib" data-a="jump" data-key="${key}" title="Gérer la séance" aria-label="Gérer la séance">${icon('dots')}</button>` : '';
   const brief = shared ? `<button type="button" class="text-link" data-a="brief" data-key="${key}">${icon('book')}Point de reprise</button>` : '';
   return `${vertical ? `<div class="detail-links">${link}${exportBtn}</div>` : ''}
     ${reply}<div class="attendance-heading">${vertical ? `<b>Présences</b><span>${esc(count)}</span>` : `<span>${esc(count)}</span>${link}`}</div>
-    ${people.length ? `<ul class="roster">${people.map(p => guest(p, vertical, ready)).join('')}</ul>` : '<p>Aucun participant associé.</p>'}
-    <div class="session-buttons">${remind}${move}${vertical ? '' : exportBtn}${brief}${manage}</div>`;
+    ${note ? `<p class="roster-note">${esc(note)}</p>` : ''}
+    ${people.length ? `<ul class="roster">${people.map(p => guest(p, ready)).join('')}</ul>` : '<p>Aucun participant associé.</p>'}
+    <div class="session-buttons">${prepare}${remind}${move}${vertical ? '' : exportBtn}${brief}${manage}</div>`;
 }
 
 function dateMarker(date) {
@@ -85,7 +89,7 @@ function timelineEntry(x, model, plan, view, ready) {
   const full = people.length && ok === people.length;
   return `<article class="entry" tabindex="-1" data-selected="${selected}" data-event="${key}">
     ${dateMarker(x.date)}<div class="entry-content">${selected
-    ? `<div class="billboard${g?.cover ? ' theme-night' : ''}">${head}<time datetime="${x.date}">${when} · <strong>${clockTime(x)}</strong></time></span></div>
+    ? `<div class="billboard${g?.cover || g?.coverId ? ' theme-night' : ''}">${head}<time datetime="${x.date}">${when} · <strong>${clockTime(x)}</strong></time></span></div>
         ${attendance(model, plan, view, ready, false)}`
     : `<button type="button" class="next" data-a="session-pick" data-key="${key}" aria-label="${esc(view.fI(x.date))} · ${clockTime(x)} · ${name ? esc(groupTitle(plan, x)) + ' · ' : ''}${title}">
         ${head}${ready && people.length ? `<small data-full="${Boolean(full)}">${icon(full ? 'circle-check' : 'users', 16)}${ok} / ${people.length}</small>` : ''}</span>

@@ -36,7 +36,7 @@ import { effectRound } from './vtt-effect-clock.js';
 import { setGroupVisibility } from './vtt-group-actions.js';
 import { isTurnFinished } from './vtt-turn-flags.js';
 import { isTemporarySummonToken, reserveSummonTokens } from './vtt-summon-utils.js';
-import { controlledCharacterTokens, invocableCharacterTokens, onlineTokenPlayerId, tokenPlayerNames } from './vtt-token-control.js';
+import { charactersWithoutPawn, controlledCharacterTokens, invocableCharacterTokens, onlineTokenPlayerId, tokenPlayerNames } from './vtt-token-control.js';
 import { bandPanel, closeBandPanel, showBandPanel } from './vtt-band-panel.js';
 
 let _traySearch       = '';    // filtre texte appliqué à la réserve
@@ -1589,16 +1589,18 @@ function _myTeam() {
   const control = t => _canControlToken(t) && !!t.characterId;
   const here = page ? controlledCharacterTokens(VS.tokens, control).filter(t => t.pageId === page) : [];
   const reserve = invocableCharacterTokens(VS.tokens, page, control);
-  return {here,reserve};
+  const missing = charactersWithoutPawn(VS.characters,VS.tokens,STATE.user?.uid,page);
+  return {here,reserve,missing};
 }
 
-function _refreshMyTeam() {
+export function _refreshMyTeam() {
   const button = document.getElementById('vtt-my-team');
   if (!button) return;
-  const {here,reserve} = _myTeam();
-  const total = here.length + reserve.length;
+  const {here,reserve,missing} = _myTeam();
+  const total = here.length + reserve.length + missing.length;
   button.hidden = !total;
-  const label = `Mes personnages · ${here.length} sur la scène · ${reserve.length} en réserve`;
+  const label = `Mes personnages · ${here.length} sur la scène · ${reserve.length} en réserve` +
+    (missing.length ? ` · ${missing.length} sans pion` : '');
   button.title = label;
   button.setAttribute('aria-label', label);
   const number = button.querySelector('strong');
@@ -1633,7 +1635,14 @@ function _refreshMyTeam() {
           data-vtt-args="${tokenId}" aria-label="${action} ${_esc(name)}">${action}</button></div>`;
     }).join('');
   }
-  _setHtmlIfChanged(panel.querySelector('.vtt-team-list'), rows(here,true) + rows(reserve,false));
+  const absent = missing.length ? `<h4>Sans pion · ${missing.length}</h4>
+    ${missing.map(c => `<div class="vtt-team-line">
+      <div class="vtt-team-actor"><span><b>${_esc(c.nom || 'Sans nom')}</b>
+        <small>${c.uid === player ? 'Mon personnage' : 'Contrôle délégué'}</small></span></div>
+      <button type="button" class="vtt-band-main" data-vtt-fn="_vttRequestPawn" data-vtt-args="${_esc(c.id)}"
+        aria-label="Demander un pion au MJ pour ${_esc(c.nom)}">Demander au MJ</button></div>`).join('')}
+    <p>La demande sera visible dans le journal de la table.</p>` : '';
+  _setHtmlIfChanged(panel.querySelector('.vtt-team-list'), rows(here,true) + rows(reserve,false) + absent);
 }
 
 export function _vttMyTeam() {

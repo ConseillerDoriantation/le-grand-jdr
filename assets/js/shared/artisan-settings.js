@@ -1,5 +1,6 @@
 // Réglages MJ unifiés : Boutique → Gérer → Artisanat.
 
+import { adminHeading } from './admin-ui.js';
 import { getCurrentAdventureId, getDocData, loadCollection } from '../data/firestore.js';
 import { waitForBastionScope } from './bastion-signal.js';
 import { STATE } from '../core/state.js';
@@ -143,15 +144,22 @@ function warningMap() {
 
 function renderNav() {
   const warnings = warningMap();
-  return `<nav class="acfg-nav"><div class="acfg-nav-label">Réglages communs</div>${TABS.map((entry, index) => `${index === 1 ? '<div class="acfg-nav-label">Parcours d’un objet</div>' : ''}<button type="button" class="acfg-nav-item${entry.id === activeTab ? ' is-active' : ''}${index > 1 ? ' is-flow' : ''}" data-action="_artCfgTab" data-tab="${entry.id}"><span>${entry.number}</span><b>${entry.label}</b>${warnings[entry.id].length ? `<em>${warnings[entry.id].length}</em>` : '<em class="is-ok">✓</em>'}<small>${entry.sub}</small></button>`).join('')}</nav>`;
+  return `<nav class="acfg-nav" aria-label="Étapes de l’artisanat">
+    <select class="acfg-steps" aria-label="Étape de l’artisanat" data-change="_artCfgTab">
+      ${TABS.map(entry => {
+        const n = warnings[entry.id].length;
+        return `<option value="${entry.id}" ${activeTab === entry.id ? 'selected' : ''}>${entry.label}${n ? ` · ${n} à régler` : ''}</option>`;
+      }).join('')}
+    </select>
+    <div class="acfg-nav-label">Réglages communs</div>${TABS.map((entry, index) => `${index === 1 ? '<div class="acfg-nav-label">Parcours d’un objet</div>' : ''}<button type="button" class="acfg-nav-item${entry.id === activeTab ? ' is-active' : ''}${index > 1 ? ' is-flow' : ''}" data-action="_artCfgTab" data-tab="${entry.id}" aria-pressed="${entry.id === activeTab}"><span>${entry.number}</span><b>${entry.label}</b>${warnings[entry.id].length ? `<em>${warnings[entry.id].length}</em>` : '<em class="is-ok">✓</em>'}<small>${entry.sub}</small></button>`).join('')}</nav>`;
 }
 
 function renderBases() {
   const families = ARTISAN_FAMILIES.filter(f => f.cats.length);
   const matrix = `<div class="acfg-table-wrap"><table class="acfg-matrix"><thead><tr><th>Catégorie</th>${ARTISAN_DISCIPLINES.map(d => {
     const count = Object.values(draft.cats).filter(value => value === d.id).length;
-    return `<th style="--disc:${d.color}"><div class="acfg-disc-head"><b>${d.icon} ${d.label}</b><span>${plural(count, 'catégorie')}</span></div>${select(`disc.${d.id}.skill`, draft.disc[d.id].skill, skillOptions(draft.disc[d.id].skill))}${select(`disc.${d.id}.room`, draft.disc[d.id].room, roomOptions(draft.disc[d.id].room))}</th>`;
-  }).join('')}</tr></thead><tbody>${families.map(family => `<tr class="acfg-family"><th colspan="4">${family.icon} ${family.label}${family.note ? `<small>${family.note}</small>` : ''}</th></tr>${family.cats.map(cat => `<tr><td><b>${categoryLabel(cat)}</b><small>${ARTISAN_CATEGORIES[cat].example}</small></td>${ARTISAN_DISCIPLINES.map(d => `<td><button type="button" class="acfg-dot${draft.cats[cat] === d.id ? ' is-active' : ''}${!same(saved.cats[cat], draft.cats[cat]) && draft.cats[cat] === d.id ? ' is-modified' : ''}" style="--disc:${d.color}" data-action="_artCfgSet" data-path="cats.${cat}" data-value="&quot;${d.id}&quot;" aria-label="${d.label}"></button></td>`).join('')}</tr>`).join('')}`).join('')}<tr class="acfg-family"><th colspan="4">✦ Objets magiques <small>Non fabricables · traits seulement</small></th></tr></tbody></table></div>`;
+    return `<th style="--disc:${d.color}"><div class="acfg-disc-head"><b>${d.icon} ${d.label}</b><span>${plural(count, 'catégorie')}</span></div>${select(`disc.${d.id}.skill`, draft.disc[d.id].skill, skillOptions(draft.disc[d.id].skill), `aria-label="Compétence de ${d.label}"`)}${select(`disc.${d.id}.room`, draft.disc[d.id].room, roomOptions(draft.disc[d.id].room), `aria-label="Salle de ${d.label}"`)}</th>`;
+  }).join('')}</tr></thead><tbody>${families.map(family => `<tr class="acfg-family"><th colspan="4">${family.icon} ${family.label}${family.note ? `<small>${family.note}</small>` : ''}</th></tr>${family.cats.map(cat => `<tr><td><b>${categoryLabel(cat)}</b><small>${ARTISAN_CATEGORIES[cat].example}</small></td>${ARTISAN_DISCIPLINES.map(d => `<td><button type="button" class="acfg-dot${draft.cats[cat] === d.id ? ' is-active' : ''}${!same(saved.cats[cat], draft.cats[cat]) && draft.cats[cat] === d.id ? ' is-modified' : ''}" style="--disc:${d.color}" data-action="_artCfgSet" data-path="cats.${cat}" data-value="&quot;${d.id}&quot;" aria-label="${categoryLabel(cat)} : ${d.label}" aria-pressed="${draft.cats[cat] === d.id}"><span class="acfg-mobile-name">${d.label}</span></button></td>`).join('')}</tr>`).join('')}`).join('')}<tr class="acfg-family"><th colspan="4">✦ Objets magiques <small>Non fabricables · traits seulement</small></th></tr></tbody></table></div>`;
   const rarities = rarityList();
   const ladder = `<div class="acfg-ladder">${rarities.map(r => `<div class="acfg-rung" style="--rarity:${_esc(r.color || '#8a9bb4')}"><i>${stars(r.value)}</i><span>${_esc(r.name)}</span></div>`).join('')}<div class="acfg-lane is-craft" style="grid-column:1/${Math.min(draft.craft.maxTier, rarities.length) + 1}">Fabrication · jusqu’à ${stars(draft.craft.maxTier)}</div><div class="acfg-lane is-reforge" style="grid-column:2/${rarities.length + 1}">Reforge · ${stars(2)} → ${stars(rarities.at(-1)?.value || 5)}</div></div>`;
   return block('Matrice des disciplines', 'Une catégorie dépend d’une discipline, d’une compétence de jet et d’une salle de reforge.', matrix)
@@ -214,7 +222,8 @@ function renderAmeliorer() {
   const slots = [['arme', 'Armes'], ['anneau', 'Anneaux'], ['amulette', 'Amulettes'], ['objmag', 'Objets magiques']];
   const result = currentResult();
   const capsHeader = rarities.map(r => `<th>${rarityTag(r.value, false)}</th>`).join('');
-  const capRow = (label, path, values, fallback = false) => `<tr><th>${label}</th>${rarities.map(r => `<td>${field(`${path}.${r.value}`, values[r.value] ?? (fallback ? rarityCapFromTable(values, r.value) : 0), { min: 0, max: 8, width: 34, label: `${label} · ${r.name}` })}</td>`).join('')}</tr>`;
+  const capCell = r => `<td data-tier="${_esc(r.value)} ★" title="${_esc(r.name)}">`;
+  const capRow = (label, path, values, fallback = false) => `<tr><th>${label}</th>${rarities.map(r => `${capCell(r)}${field(`${path}.${r.value}`, values[r.value] ?? (fallback ? rarityCapFromTable(values, r.value) : 0), { min: 0, max: 8, width: 34, label: `${label} · ${r.name}` })}</td>`).join('')}</tr>`;
   const armorEnabled = draft.up.armorUpgradable;
   const armorCaps = draft.up.rcap.armor;
   const armorSwitch = `<button type="button" role="switch" aria-label="Armures améliorables" aria-checked="${armorEnabled}" class="acfg-switch${armorEnabled ? ' is-on' : ''}" data-action="_artCfgSet" data-path="up.armorUpgradable" data-value="${!armorEnabled}"><i></i>${armorEnabled ? 'Activées' : 'Désactivées'}</button>`;
@@ -230,11 +239,11 @@ function renderAmeliorer() {
     ...slots.map(([id, label]) => [`${label} · traits`, draft.up.slots[id], 'traits']),
   ];
   // L'amulette n'est plafonnée que par la rareté (table dédiée) : ligne « réel » à part.
-  const amuletRealRow = `<tr><th>Amulette · stats</th>${rarities.map(r => `<td><span class="acfg-effective is-rarity">${rarityCapFromTable(draft.up.rcap.amulet?.stats || {}, r.value)}</span></td>`).join('')}</tr>`;
+  const amuletRealRow = `<tr><th>Amulette · stats</th>${rarities.map(r => `${capCell(r)}<span class="acfg-effective is-rarity">${rarityCapFromTable(draft.up.rcap.amulet?.stats || {}, r.value)}</span></td>`).join('')}</tr>`;
   return armor
     + block('Points de stats', 'Le nombre de cases de prix est le plafond réel. Manuel fixe chaque tarif ; Progression calcule base × multiplicateur.', `<div class="acfg-grids">${Object.keys(GRID_META).map(gridRow).join('')}<div class="acfg-grid-row is-disabled"><div><b>Objets magiques</b><small>Pas de points de stats</small></div></div></div>`)
     + block('Traits', 'Poser un trait consomme un emplacement libre ; remplacer écrase un trait existant.', `<div class="acfg-lines"><div><span>Poser sur un emplacement libre</span>${field('up.traitAdd', draft.up.traitAdd, { step: 10, unit: 'PO' })}</div><div><span>Remplacer un trait</span>${field('up.traitRep', draft.up.traitRep, { step: 10, unit: 'PO' })}</div></div><h4 class="acfg-subtitle">Emplacements par famille</h4><div class="acfg-slots">${slots.map(([id, label]) => `<div><span>${label}</span>${stepper(`up.slots.${id}`, draft.up.slots[id])}</div>`).join('')}</div>`)
-    + block('Plafonds par rareté', 'Le plafond effectif est le minimum entre la famille et la rareté. L’amulette, elle, suit directement sa propre table (1★ → 1 stat … 5★ → 5).', `<div class="acfg-table-wrap"><table class="acfg-caps"><thead><tr><th>Plafond configuré</th>${capsHeader}</tr></thead><tbody>${capRow('Points de stats max', 'up.rcap.stats', draft.up.rcap.stats)}${capRow('Emplacements de traits max', 'up.rcap.traits', draft.up.rcap.traits)}${capRow('Amulette · stats (par rareté)', 'up.rcap.amulet.stats', draft.up.rcap.amulet?.stats || {}, true)}<tr class="acfg-separator"><th colspan="${rarities.length + 1}">Plafond réel</th></tr>${actualRows.map(([label, familyCap, kind]) => `<tr><th>${label}</th>${rarities.map(r => { const value = effectiveCap(familyCap, draft.up.rcap[kind][r.value]); const limited = +draft.up.rcap[kind][r.value] < +familyCap; return `<td><span class="acfg-effective ${limited ? 'is-rarity' : ''}">${value}</span></td>`; }).join('')}</tr>`).join('')}${amuletRealRow}</tbody></table></div><div class="acfg-legend"><span><i></i>Limité par la famille</span><span><i class="is-rarity"></i>Limité par la rareté</span></div>${example(`Au maximum : <b>${result.statCount}</b> amélioration${result.statCount > 1 ? 's' : ''} de stats et <b>${result.traitCount}</b> trait${result.traitCount > 1 ? 's' : ''}, soit <b>${po(result.upgradeTotal)}</b>.`)}`);
+    + block('Plafonds par rareté', 'Le plafond effectif est le minimum entre la famille et la rareté. L’amulette, elle, suit directement sa propre table (1★ → 1 stat … 5★ → 5).', `<div class="acfg-table-wrap"><table class="acfg-caps"><thead><tr><th>Plafond configuré</th>${capsHeader}</tr></thead><tbody>${capRow('Points de stats max', 'up.rcap.stats', draft.up.rcap.stats)}${capRow('Emplacements de traits max', 'up.rcap.traits', draft.up.rcap.traits)}${capRow('Amulette · stats (par rareté)', 'up.rcap.amulet.stats', draft.up.rcap.amulet?.stats || {}, true)}<tr class="acfg-separator"><th colspan="${rarities.length + 1}">Plafond réel</th></tr>${actualRows.map(([label, familyCap, kind]) => `<tr><th>${label}</th>${rarities.map(r => { const value = effectiveCap(familyCap, draft.up.rcap[kind][r.value]); const limited = +draft.up.rcap[kind][r.value] < +familyCap; return `${capCell(r)}<span class="acfg-effective ${limited ? 'is-rarity' : ''}">${value}</span></td>`; }).join('')}</tr>`).join('')}${amuletRealRow}</tbody></table></div><div class="acfg-legend"><span><i></i>Limité par la famille</span><span><i class="is-rarity"></i>Limité par la rareté</span></div>${example(`Au maximum : <b>${result.statCount}</b> amélioration${result.statCount > 1 ? 's' : ''} de stats et <b>${result.traitCount}</b> trait${result.traitCount > 1 ? 's' : ''}, soit <b>${po(result.upgradeTotal)}</b>.`)}`);
 }
 
 function renderReforger() {
@@ -243,7 +252,7 @@ function renderReforger() {
   const table = `<div class="acfg-table-wrap"><table class="acfg-reforge-table"><thead><tr><th>Rareté visée</th><th>Niveau de salle</th><th>Or</th><th>Matériaux</th></tr></thead><tbody>${targets.map(r => {
     const sample = +r.value === +result.reforge.target && result.reforge.quantity
       ? ` · ${result.reforge.quantity} × ${_esc(result.reforge.materialName || 'matériau ?')}` : '';
-    return `<tr><th>${rarityTag(r.value)}</th><td>${segmented(`reforge.level.${r.value}`, [[1, 'I'], [2, 'II'], [3, 'III']], draft.reforge.level[r.value])}</td><td>${field(`reforge.gold.${r.value}`, draft.reforge.gold[r.value] || 0, { step: 10, unit: 'PO' })}</td><td><span class="acfg-muted">${draft.reforge.pct} % de la recette ${stars(Math.min(3, r.value))}${sample}</span></td></tr>`;
+    return `<tr><th>${rarityTag(r.value)}</th><td><span class="acfg-mobile-name">Niveau de salle</span>${segmented(`reforge.level.${r.value}`, [[1, 'I'], [2, 'II'], [3, 'III']], draft.reforge.level[r.value])}</td><td><span class="acfg-mobile-name">Or</span>${field(`reforge.gold.${r.value}`, draft.reforge.gold[r.value] || 0, { step: 10, unit: 'PO', label: `Or pour la reforge · ${r.name}` })}</td><td><span class="acfg-muted">${draft.reforge.pct} % de la recette ${stars(Math.min(3, r.value))}${sample}</span></td></tr>`;
   }).join('')}</tbody></table></div>`;
   const roomCards = ARTISAN_DISCIPLINES.map(d => `<div class="acfg-room" style="--disc:${d.color}"><span>${d.label}</span><b>${_esc((rooms.find(room => room.slug === draft.disc[d.id].room)?.nom) || draft.disc[d.id].room || 'Aucune salle')}</b></div>`).join('');
   return block('Reforge', 'La reforge monte définitivement la rareté d’un cran.', `<div class="acfg-toggle-row"><button type="button" class="acfg-switch${draft.reforge.on ? ' is-on' : ''}" data-action="_artCfgSet" data-path="reforge.on" data-value="${!draft.reforge.on}"><i></i>${draft.reforge.on ? 'Activée' : 'Désactivée'}</button></div><div class="${draft.reforge.on ? '' : 'acfg-inert'}">${table}${range('reforge.pct', draft.reforge.pct, 'Part de la recette consommée')}${example(refSay(result))}</div>`)
@@ -307,13 +316,13 @@ function renderChanges() {
   return `<div class="acfg-change-wrap"><button type="button" class="acfg-change${diffs.length ? ' has-changes' : ''}" data-action="_artCfgChanges" ${diffs.length ? '' : 'disabled'}>${diffs.length ? `<i></i>${plural(diffs.length, 'modification')}` : 'Aucune modification'}</button><div class="acfg-change-pop${changesOpen && diffs.length ? ' is-open' : ''}"><h4>Non enregistré</h4><ul>${diffs.map(diff => `<li><span>${_esc(labelOf(diff.path))}</span><span><s>${_esc(valueOf(diff.path, diff.from))}</s> → <b>${_esc(valueOf(diff.path, diff.to))}</b></span><button aria-label="Annuler cette modification" type="button" data-action="_artCfgUndo" data-path="${_esc(diff.path)}">↺</button></li>`).join('')}</ul></div></div>`;
 }
 function renderShell() {
-  return `<div class="acfg"><header class="acfg-head"><div class="acfg-head-icon">⚒</div><div><h2>Artisanat</h2><small>Boutique · Gérer · réglages de l’aventure</small></div><span class="acfg-spacer"></span><div class="acfg-preset"><button type="button" class="acfg-btn" data-action="_artCfgPresetMenu">Économie type⌄</button><div class="acfg-preset-menu"><p>Les recettes, disciplines et plafonds ne bougent pas.</p>${ARTISAN_PRESETS.map(p => `<button type="button" data-action="_artCfgPreset" data-preset="${p.id}"><b>${p.label}</b><small>${p.hint}</small></button>`).join('')}</div></div><button type="button" class="acfg-btn acfg-sim-button" data-action="_artCfgSimToggle">Simulateur</button><button aria-label="Fermer" type="button" class="acfg-close" data-action="_artCfgClose">✕</button></header><div class="acfg-body">${renderNav()}<main class="acfg-content">${renderTab()}</main>${renderSimulator()}</div><footer class="acfg-footer"><button type="button" class="acfg-btn is-ghost" data-action="_artCfgReset">↻ Valeurs par défaut</button><span class="acfg-spacer"></span>${renderChanges()}<button type="button" class="acfg-btn" data-action="_artCfgCancel">Annuler</button><button type="button" class="acfg-btn is-primary" data-action="_artCfgSave" ${differences().length ? '' : 'disabled'}>Enregistrer</button></footer><div class="acfg-toast"></div><div class="acfg-sim-backdrop" data-action="_artCfgSimToggle"></div></div>`;
+  return `<div class="acfg" data-mj-dialog>${adminHeading('layers', 'Artisanat', 'Recettes, coûts et progression des équipements.', 'data-action="_artCfgClose"', `<div class="acfg-preset"><button type="button" class="acfg-btn" data-action="_artCfgPresetMenu">Économie type⌄</button><div class="acfg-preset-menu"><p>Les recettes, disciplines et plafonds ne bougent pas.</p>${ARTISAN_PRESETS.map(p => `<button type="button" data-action="_artCfgPreset" data-preset="${p.id}"><b>${p.label}</b><small>${p.hint}</small></button>`).join('')}</div></div><button type="button" class="acfg-btn acfg-sim-button" data-action="_artCfgSimToggle">Simulateur</button>`)}<div class="acfg-body">${renderNav()}<main class="acfg-content">${renderTab()}</main>${renderSimulator()}</div><footer class="acfg-footer"><button type="button" class="acfg-btn is-ghost" data-action="_artCfgReset">↻ Valeurs par défaut</button><span class="acfg-spacer"></span>${renderChanges()}<button type="button" class="acfg-btn" data-action="_artCfgCancel">Annuler</button><button type="button" class="acfg-btn is-primary" data-action="_artCfgSave" ${differences().length ? '' : 'disabled'}>Enregistrer</button></footer><div class="acfg-toast"></div><div class="acfg-sim-backdrop" data-action="_artCfgSimToggle"></div></div>`;
 }
 
 function render({ preserveScroll = true } = {}) {
   const body = document.getElementById('modal-body');
   const scroll = preserveScroll ? body?.querySelector('.acfg-content')?.scrollTop || 0 : 0;
-  openModal('', renderShell());
+  openModal('Artisanat', renderShell());
   const content = document.querySelector('.acfg-content');
   if (content) content.scrollTop = scroll;
   setModalCloseGuard(closeGuard);
@@ -394,7 +403,7 @@ async function save() {
 }
 
 registerActions({
-  _artCfgTab: el => { activeTab = el.dataset.tab; saveLocal(); render({ preserveScroll: false }); },
+  _artCfgTab: el => { activeTab = el.dataset.tab || el.value; saveLocal(); render({ preserveScroll: false }); },
   _artCfgField: el => {
     if (el.type === 'range') { put(draft, el.dataset.path, +el.value); const output = el.parentElement?.querySelector('output'); if (output) output.textContent = `${el.value} %`; }
     else if (el.value === '' && el.dataset.optional) put(draft, el.dataset.path, '');

@@ -16,7 +16,8 @@ import { db, writeBatch, onSnapshot, query, orderBy, limit, doc, setDoc, serverT
 import { watchTableCatalog, hasTableCatalog, releaseIdleTableCatalog } from '../../data/table-catalog-streams.js';
 import { _logCol, _logGmCol } from './vtt-refs.js';
 import { _vttPanelError } from './vtt-utils.js';
-import { _runeRefreshSoon, _settledUndo, _findUsableReactiveShield, _canControlToken, _vttPatchTokenOptimistically, _vttNotifyChatMessage } from './vtt.js'; // circ. (combat)
+import { _runeRefreshSoon, _settledUndo, _findUsableReactiveShield, _canControlToken, _vttPatchTokenOptimistically, _vttNotifyChatMessage, _vttReactionActor } from './vtt.js'; // circ. (combat)
+import { requestedPawn } from './vtt-token-control.js';
 import { reactiveHits, shieldLoss } from './vtt-action-effects.js';
 import { _applyEmotes } from './vtt-emotes.js'; // leaf émotes
 import { _live } from './vtt-effective.js';
@@ -119,18 +120,37 @@ function _availableShields(messages) {
   return available;
 }
 
-function _currentChatPortraitSignature(shields = _availableShields(_chatMsgs)) {
+function _reactionShortcuts(messages) {
+  const byDefender = new Map();
+  if (!VS.session?.combat?.active) return byDefender;
+  const eligible = reactiveHits(messages,VS.session.combat);
+  for (const m of messages) {
+    if (eligible.has(m.id)) byDefender.set(m.defenderTokenId,m);
+  }
+  const shortcuts = new Map();
+  for (const m of byDefender.values()) {
+    const actor = _vttReactionActor(m);
+    if (actor) shortcuts.set(m.id,VS.characters[actor.characterId]?.nom || actor.name || 'ce personnage');
+  }
+  return shortcuts;
+}
+
+function _currentChatPortraitSignature(shields = _availableShields(_chatMsgs), reactions = _reactionShortcuts(_chatMsgs)) {
   return (_chatMsgs || []).flatMap(message => {
     const source = message?.sourceTokenId
       ? _chatTargetPortrait(message, message.sourceTokenId)
       : message?.characterImage || '';
+    if (STATE.isAdmin && message?.placementRequest) {
+      const character = requestedPawn(message,VS.characters,VS.tokens,VS.activePage?.id);
+      return [source,character?.id,character?.nom];
+    }
     if (message?.type === 'attack-multi') {
       return [source, ...(message.targets || []).map(target => _chatTargetPortrait(target, target?.tokenId) || '')];
     }
     if (message?.type === 'attack') {
       const pick = shields.get(message.id);
       return [source, _chatTargetPortrait(message, message.defenderTokenId || message.tokenId) || '',
-        pick?.name, pick?.price, pick?.hp];
+        pick?.name, pick?.price, pick?.hp, reactions.get(message.id)];
     }
     return [source];
   }); // comparer les références sans concaténer de gros portraits en base64
@@ -699,6 +719,7 @@ export function _renderChatLogImpl(msgs) {
   }
 
   const shields = _availableShields(allMsgs);
+  const reactions = _reactionShortcuts(allMsgs);
 
   // L'état annulé est commun à toute la table, la commande reste réservée au MJ.
   const _undoBtn = m => {
@@ -1099,6 +1120,8 @@ export function _renderChatLogImpl(msgs) {
       ${isHeal ? _healEnchantment(m) : isHit ? _techniqueEffects(m) : ''}
       ${sourceImpact(m)}
       ${shieldHtml}
+      ${reactions.has(m.id) ? `<button type="button" class="vtt-log-reactions" data-vtt-fn="_vttOpenReactions"
+        data-vtt-args="${_esc(m.id)}" title="Choisir une réaction, sans annuler les dégâts reçus">Réactions de ${_esc(reactions.get(m.id))} →</button>` : ''}
       <div class="vtt-log-footer">
         ${_toggle(`d${i}`)}
         <span class="vtt-log-footer-spacer"></span>
@@ -1540,6 +1563,7 @@ export function _renderChatLogImpl(msgs) {
 
   /** Message chat normal */
   const renderChat = (m, previous = null) => {
+    const request = STATE.isAdmin && m.placementRequest && requestedPawn(m,VS.characters,VS.tokens,VS.activePage?.id);
     const isMe = !!myUid && m.authorId === myUid;
     const ms = m.createdAt?.toMillis?.() || 0;
     const previousMs = previous?.createdAt?.toMillis?.() || 0;
@@ -1558,6 +1582,7 @@ export function _renderChatLogImpl(msgs) {
         <span class="vtt-log-chat-who${isMe?' me':''}">${_esc(m.authorName||'?')} ${_ts(m)}</span>
         <span class="vtt-log-chat-text">${_applyEmotes(_esc(m.text||''))}</span>
         ${m.checkRequest ? requestInfo(m.id) : ''}
+        ${request ? `<button type="button" class="vtt-check-prepare" data-vtt-fn="_vttPlaceRequestedPawn" data-vtt-args="${_esc(m.id)}">Placer ${_esc(request.nom || 'le personnage')}</button>` : ''}
         <button type="button" class="vtt-chat-reply-btn" data-vtt-fn="_vttChatReply" data-vtt-args="${_esc(m.id)}" title="Répondre" aria-label="Répondre">↩</button>
       </div>
     </div>`;
@@ -1605,7 +1630,7 @@ export function _renderChatLogImpl(msgs) {
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 15l8-8 8 8"/></svg>Messages précédents</button>` });
   }
   _patchChatEntries(el, entries);
-  _chatPortraitSignature = _currentChatPortraitSignature(shields);
+  _chatPortraitSignature = _currentChatPortraitSignature(shields,reactions);
 
   // Ne pas rejouer le journal à la connexion, au changement de filtre ou
   // au retour serveur du même jet. Le premier jet d'un journal vide compte.

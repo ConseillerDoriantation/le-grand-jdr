@@ -592,6 +592,9 @@ body:has(.chat-edge-tab:not([hidden])) .ag-v2-root:not(.ag-v2-drw-open) .ag-v2-w
 .ag-v2-next small[data-full=true] svg,.ag-v2-next:hover :is(b,svg) { color:var(--mint) }
 /* Présences et actions */
 .ag-v2-attendance-heading { color:var(--text); font-weight:550; margin:9px 0 15px; font-size:var(--fs-base) }
+.ag-v2-roster-note { margin:-6px 0 13px; font-size:var(--fs-sm); line-height:1.45; color:var(--text-soft) }
+.ag-v2-roster li div { min-width:0 }
+.ag-v2-roster small { display:block; font-size:var(--fs-sm); color:var(--text-soft); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .ag-v2-roster {
   display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,clamp(134px,19.5cqi,192px)),1fr));
   padding:0; margin:0; list-style:none; gap:18px 10px
@@ -818,7 +821,6 @@ body:has(.chat-edge-tab:not([hidden])) .ag-v2-root:not(.ag-v2-drw-open) .ag-v2-w
 .ag-v2-month-detail .ag-v2-roster li { display:flex; align-items:center; gap:10px 14px; padding:9px 0; border-top:var(--line) }
 .ag-v2-month-detail .ag-v2-guest-face { width:clamp(45px,4.7cqi,60px) }
 .ag-v2-month-detail .ag-v2-roster li div { align-self:center; font-size:var(--fs-base) }
-.ag-v2-month-detail .ag-v2-roster small { display:block; font-size:var(--fs-sm); color:var(--text-soft) }
 .ag-v2-month-detail .ag-v2-guest-state { margin-left:auto; align-self:center; font-size:var(--fs-sm); flex:none; color:var(--text-soft) }
 .ag-v2-month-detail .ag-v2-guest-state svg { width:20px; height:20px; color:var(--mb-text) }
 .ag-v2-month-detail .ag-v2-guest-state[data-state=ok] svg { color:var(--mint) }
