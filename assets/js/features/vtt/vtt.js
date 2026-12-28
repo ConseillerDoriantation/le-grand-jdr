@@ -136,7 +136,7 @@ import { isTemporarySummonToken, reserveSummonTokens, resolveInvocationManaChang
 import { isExtra, combatWithoutTokens } from './vtt-extras.js';
 import { classicImpact, activeEnchantment, attackEnchantment, attackPieceType, enchantmentType, attackRollHitsTarget, canTargetZoneToken, sameCamp, gridDistanceForRange, receivesOffensiveDamageBonus } from './vtt-attack-rules.js';
 import { impactOnSource, shieldRecovery, reactiveHits, planTokenEffect, directTokenUndo, linkedSpellResults, changedFields, reversibleFields, captureCounters, restoreCounters } from './vtt-action-effects.js';
-import { actionResourceCosts, actionSupplies } from './vtt-action-cost.js';
+import { actionResourceCosts } from './vtt-action-cost.js';
 import { conditionConsumedByAttack, conditionDamageTakenBonus, conditionReduction, resolveDamagePiece, conditionStatRollMode, savingThrowRollMode } from './vtt-condition-rules.js';
 import { planGroupGridStep, groupDragOffset } from './vtt-group-movement.js';
 import { _vttGroupAction } from './vtt-group-actions.js';
@@ -145,7 +145,7 @@ import { wireTrayDrop, previewStamp } from './vtt-tray-drop.js';
 import { actionRange, actionReach, actionFilters, actionGlyph, actionKindFilters, actionFrame, actionFlank, bindActionFilters, readActionFilters } from './vtt-action-picker.js';
 import { castNeedsRoll, accuracyRoll, keptNatural, techniqueAccuracy, effectEstimate, hitExpression, adjustment, resolutionMode, resolutionPosition } from './vtt-resolution.js';
 import { directTargetIssue, forcedMoveDestination, rangeApproach, rangeAttackCells, rangeAttackOutline, rangeContour, rangeHintPosition, rangeMoveCells, rangeDestination, rangeStairs, rangeWallHit, rangeLPaths } from './vtt-range-utils.js';
-import { hasTokenControl, invocableCharacterTokens, resolveCharacterControlToken, rollActorKey, onlineTokenPlayerId, tokenPlayerNames } from './vtt-token-control.js';
+import { hasTokenControl, invocableCharacterTokens, resolveCharacterControlToken, rollActorKey, onlineTokenPlayerId, tokenPlayerNames, charactersWithoutPawn, requestedPawn } from './vtt-token-control.js';
 import { attackDamageLabel, attackDiceInput, creatureScore, creatureSpellStats, naturalWeaponCombatContext, spellWeapon } from '../../shared/bestiary-combat.js';
 import { incomingTraits, isInnateEffect, activeAuras, auraCondition, inAura, supportsPack, creatureUseKey, creatureUsage, spendCreatureUse } from './vtt-creature-uses.js';
 import { formeAttackMods, formeDamageRel, ridersFired, beastTraitMods, beastAttackScopeMatches, beastRipostes, beastZeroFx, beastLegendaryResist, beastChargeTrait, makeCreatureText } from '../../shared/creature-rules.js';
@@ -216,7 +216,7 @@ import {
 import { dedupeMapLibraryImages, mapLibraryImageKey, resolveMapImageUrl } from './vtt-map-library-utils.js';
 import { getRouteSub } from '../../shared/route.js';
 import { consumeTargetEntity, setTargetEntity } from '../../shared/entity-navigation.js';
-import { _markCharsReady, _pausePlayerTokens, _pauseRoster, _hasLinkedRoster, _markNpcsReady, _markToksReady, _resetAutoSync, _charsReady, _cleanupReserveDuplicates } from './vtt-autosync.js';
+import { _markCharsReady, _pausePlayerTokens, _pauseRoster, _hasLinkedRoster, _markNpcsReady, _markToksReady, _resetAutoSync, _charsReady, _cleanupReserveDuplicates, pendingPlayerSync } from './vtt-autosync.js';
 import { directEnter, directHost, directLeave, directPawns, directRoster, directSession, directWanted } from './vtt-direct.js';
 import { playerReserveGate, sharedPlayerScene, withRosterScene, onlinePlayerAudit, rosterLinks } from './vtt-player-reserve.js';
 import { _vttPanelError, _showCtxMenu, _hideCtxMenu, _tokenEntityKey } from './vtt-utils.js';
@@ -241,7 +241,7 @@ import {
 } from './vtt-spell-effects.js';
 import {
   _renderTraySoon, holdTray,
-  _renderPageTabs, isSceneReelOpen, _vttMyTeam,
+  _renderPageTabs, isSceneReelOpen, _vttMyTeam, _refreshMyTeam,
   _switchPage,
   _resetTraySearch,
   _vttTraySearch,
@@ -343,7 +343,7 @@ import {
   disposeTurnClock, _syncRollTurnHints, _renderCombatTracker, _renderCombatTrackerSoon, _vttTrackerFocus, _vttToggleOrderPanel, _vttTurnClockMenu,
 } from './vtt-combat-tracker.js';
 import {
-  _startPresence, _resetPresence, _renderSessionBtn, _renderPresenceCol, _vttToggleSessionLive,
+  _startPresence, _resetPresence, _renderSessionBtn, _renderPresenceCol, _vttSessionMenu, _vttStartCombat,
   _vttKickPresence, _vttPresenceMenu,
 } from './vtt-presence.js';
 import {
@@ -981,11 +981,11 @@ function _attackPayer(src) {
   return { character, charId, npcId, token };
 }
 
-function _resolutionCost(src, opt, techniques) {
+function _resolutionCost(src, opt, techniques, equipment = null) {
   const { character, charId, npcId, token } = _attackPayer(src);
   if (charId && !VS.characters[charId]) return {error:'Fiche du lanceur indisponible. Réessaie après synchronisation.'};
   const c = VS.characters[charId] || character;
-  const { error, stock, have, need } = _inventoryUse(c,opt);
+  const { error, stock, have, need } = _inventoryUse(c,opt,equipment);
   if (error) return { error };
   if (opt.weaveIssue) return {error:opt.weaveIssue};
   const blood = opt.weave?.runes.includes('Sacrifice');
@@ -3423,6 +3423,43 @@ function _vttActBarCat(srcId, cat, quickSlot = 0, sheetSpell = null, creatureAbi
   });
 }
 
+// Raccourci uniquement : aucun jet, paiement ou remboursement sur ce clic.
+// Les boucliers qui remontent le temps ont leur propre bouton transactionnel.
+export function _vttReactionActor(message) {
+  const entry = VS.tokens[message?.defenderTokenId];
+  const actor = entry?.data;
+  if (!VS.session?.combat?.active || !actor?.characterId || actor.pageId !== VS.activePage?.id
+      || (!STATE.isAdmin && !entry.shape?.visible())
+      || actor.reactionThisTurn || !_canControlToken(actor) || actor.visible === false
+      || _hasConditionEffect(actor,'cantCastSpells')) return null;
+  const c = VS.characters[actor.characterId];
+  if (!Array.isArray(c?.deck_sorts)) return null;
+  return c.deck_sorts.some(s => s && (s.actif || isAlwaysPreparedSpell(s))
+    && (STATE.isAdmin || spellValidationState(s) === 'ok') && _vttSpellActionMode(s) === 'reaction'
+    && !_vttSpellMods(s)?.bouclierReactif) ? actor : null;
+}
+
+function _vttOpenReactions(logId) {
+  const m = _chatMsgs.find(msg => msg.id === logId);
+  const actor = _vttReactionActor(m);
+  if (!actor || !reactiveHits(_chatMsgs,VS.session?.combat).has(logId)) {
+    showNotif('Cette réaction n’est plus disponible ce tour.','info');
+    return;
+  }
+  if (_mtCtx || _zoneCtx || _selfCtx || _aimOpt) return showNotif('Termine ou annule la visée en cours avant de réagir.', 'info');
+  const origin = VS.tokens[m.sourceTokenId];
+  _select(actor.id);
+  if (VS.selected !== actor.id) return;
+  const target = origin?.data;
+  const visible = target && target.pageId === actor.pageId && (STATE.isAdmin || (target.visible !== false && origin.shape?.visible()));
+  const inReach = visible && _actionChoices(actor).options.some(o => o._isDeckSpell !== false &&
+    actionKind(o) === 'reaction' && !o.targetSelf && !_targetIssue(actor,target,o));
+  _attackSrc = actor.id;
+  if (inReach) _setTargetRing(target.id,_targetTone(actor.id,target.id,false));
+  else _clearTargetRings();
+  return _execAttack(actor.id, inReach ? target.id : null, {filters:{kind:'reaction'}});
+}
+
 // ── Mode visée : action choisie, en attente d'un clic sur la cible ───
 function _vttAimOpt(srcId, idx) {
   const actor = VS.tokens[srcId]?.data;
@@ -5044,6 +5081,7 @@ function _vttCenterOnMyToken() {
       : null;
 
   if (!owned.length && !selected) {
+    if (!STATE.isAdmin && document.getElementById('vtt-my-team')?.hidden === false) return _vttMyTeam();
     showNotif(
       STATE.isAdmin
         ? 'Sélectionne un token ou place ton personnage sur cette carte.'
@@ -8964,9 +9002,17 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
   const { options, activeElement } = _actionChoices(src);
   // Cible d'abord : filtre par portee, en gardant les actions "sur soi".
   // Action d'abord : pas de cible, on garde tout et la portee sera verifiee a la visee.
-  const inRange = noTgt
-    ? options
-    : options.filter(o => (selfTarget || !o.targetSelf || only) && !_targetIssue(src, tgt, o));
+  // Conserver la première explication de la catégorie demandée, sans refaire
+  // les calculs de distance ni divulguer d'option d'une autre catégorie.
+  let blockedTarget = '';
+  const inRange = noTgt ? options : options.filter(o => {
+    if (!selfTarget && o.targetSelf && !only) return false;
+    const reason = _targetIssue(src, tgt, o);
+    if (!reason) return true;
+    const category = o._itemAction ? 'items' : o.sortIdx !== undefined ? 'spells' : 'weapons';
+    if (!blockedTarget && (!only || only === category)) blockedTarget = o.label ? o.label+' · '+reason : reason;
+    return false;
+  });
 
   // Stocke les options dans un cache indexé — pas de JSON dans les onclick.
   // En mode action d'abord, la clé sans cible (`${srcId}__`) est lue par _vttAimOpt.
@@ -9000,19 +9046,13 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
     if (_spellReses.has('or'))    _resRows.push({ resId: 'or',    icon: '🪙', label: 'Or',    color: '#d9a441', cur: calcOr(srcChar),               max: 0 });
   }
   const _resPct = (r) => r.max > 0 ? Math.round(Math.min(r.cur, r.max) / r.max * 100) : 0;
-  // Réserve courante par ressource → contrôle « coût > réserve » sur les cartes.
-  const _resCurMap = src.beastId ? { pm:pm ?? 0, pv:lS.displayHp } : { pm };
-  _resRows.forEach(r => { _resCurMap[r.resId] = r.cur; });
-  // Le raccourci et la liste doivent refuser exactement les mêmes actions.
-  const unavailable = (o, res = spellCostRes({ costResource:o.costRes || 'pm' })) => {
-    const issue = _creatureResourceIssue(o, creatureUsage(src, o, VS.session?.combat), _resCurMap[res.id], res);
-    if (issue) return issue;
-    if (o.consumable?.nom && o.consumable.required && srcChar) {
-      const need = Math.max(1, parseInt(o.consumable.qty) || 1);
-      const have = actionSupplies(srcChar.inventaire,o).have;
-      if (have < need) return `${o.consumable.nom} manquant · ${have}/${need}`;
-    }
-    return '';
+  // Même vérification pour le menu, les touches rapides et la résolution.
+  const equipment = new Map();
+  const previewPayment = o => {
+    if (o.cooldownRemaining > 0) return {error:`Recharge : ${plural(o.cooldownRemaining,'tour')}`};
+    const usage = creatureUsage(src,o,VS.session?.combat);
+    if (usage?.blocked) return {error:usage.label};
+    return _resolutionCost(src,o,[],equipment);
   };
   const spellKeys = _spellKeys(src);
   const quick = exOpts.quickSlot;
@@ -9036,7 +9076,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
       showNotif(_targetIssue(src, tgt, choice) || 'Cible hors de portée.', 'info');
       return;
     }
-    const reason = unavailable(choice);
+    const reason = previewPayment(choice).error;
     if (reason) { showNotif(reason, 'info'); return; }
     const idx = inRange.indexOf(choice);
     _atkOptsCache[cacheKey] = inRange;
@@ -9153,10 +9193,9 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
 
     const weaponTraitsHtml = cardKind === 'is-weapon' ? _vttWeaponTraitsHtml(o, src) : '';
 
-    const _blockReason = unavailable(o, _res);
+    const { error:_blockReason, label:afterPayment } = previewPayment(o);
     const cardState = onCooldown ? 'is-cooldown' : _blockReason ? 'is-blocked' : noTgt ? 'is-aim' : canHit ? 'is-ready' : 'is-oor';
-    const cardHint = onCooldown ? `Recharge : ${plural(o.cooldownRemaining, 'tour')}`
-      : _blockReason || (!canHit && !o.targetSelf ? 'Hors portée' : '');
+    const cardHint = _blockReason || (!canHit && !o.targetSelf ? 'Hors portée' : '');
 
     const launchFn = noTgt ? '_vttAimOpt' : '_vttPickOpt';
     const launchArgs = noTgt ? `${srcId}|${i}` : `${srcId}|${tgtId}|${i}`;
@@ -9191,6 +9230,8 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
         <summary aria-label="Détails : ${title}" title="Détails : ${title}">${inCombat ? '<svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>' : _vttToolIcon('max')}</summary>
         <div class="vtt-pick-more">
           <b>${title}</b>${inCombat && pmBadge ? effect : ''}${slot ? `<span>${slot}</span>` : ''}
+          ${afterPayment ? `<p class="vtt-pick-cost">${_esc(afterPayment)}</p>` : ''}
+          ${inCombat && src[actionTurnField(kind)] ? `<p class="vtt-pick-spent">${actLabel} déjà utilisée ce tour.</p>` : ''}
           ${binding ? `<label class="vtt-assign-key"><span>Raccourci</span>
             <select data-src="${_esc(srcId)}" data-spell="${_esc(binding)}" aria-label="Raccourci de ${title}" data-vtt-fn="_vttSetSpellSlot" data-vtt-on="change" data-vtt-args="$this">
               ${_slotOptions(options, spellKeys, assigned)}
@@ -9282,11 +9323,11 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
   if (!only && !tabs.length) {
     _hideActBar();
     _clearTargetRings();
-    showNotif('Aucune action disponible sur cette cible. Choisis une autre cible ou une manœuvre.', 'info');
+    showNotif(blockedTarget || 'Aucune action disponible sur cette cible. Choisis une autre cible ou une manœuvre.', 'info');
     return;
   }
   if (only && !tabs.length && !noTgt) {
-    showNotif(only === 'weapons' ? 'Cette cible est hors de portée de ton attaque.' : 'Aucune action de cette catégorie pour cette cible.', 'info');
+    showNotif(blockedTarget || 'Aucune action de cette catégorie pour cette cible.', 'info');
     return;
   }
   if (noTgt && only && !tabs.length) {
@@ -9318,7 +9359,8 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
     </${tag}>`;
   };
   const familyLabel = { items:'Objets', spells:spellTitle, weapons:'Attaques', basic:'Manœuvres' };
-  const sourceFace = _tokenFace(src, lS, tgt ? 'Lanceur' : familyLabel[only] || 'Actions');
+  const delegated = !STATE.isAdmin && srcChar?.uid && srcChar.uid !== STATE.user?.uid;
+  const sourceFace = _tokenFace(src, lS, delegated ? 'Délégué' : tgt ? 'Lanceur' : familyLabel[only] || 'Actions');
   const targetFace = tgt ? _tokenFace(tgt, lT, selfTarget ? 'Sur soi' : `Cible · ${plural(dist,'case')}`, 'vtt-aopt-actor--target') : '';
 
   document.getElementById('vtt-pocket')?.setAttribute('aria-expanded','false');
@@ -14106,6 +14148,9 @@ export function _renderAllTokens() {
   }
   _syncTokenStackVisuals();
   VS.layers.token?.batchDraw();
+  // La scène peut être connue après le journal et les fiches (ou changer
+  // sans nouvelle écriture). Actualiser ses raccourcis à données constantes.
+  _vttRefreshChatPortraits();
   // La fiche reflète le token sélectionné (MJ) ou, à défaut, le personnage du
   // joueur — tenue à jour à chaque re-rendu large des tokens.
   try { _renderInspectorSoon(); } catch (err) { console.warn('[vtt] rendu de l’inspecteur', err); }
@@ -15131,7 +15176,7 @@ function _initListeners() {
       _renderInspectorSoon();
       if (STATE.isAdmin && _distributionOpen) _renderTraySoon();
     }
-    _renderSessionBtn();
+    _renderSessionBtn(true);
     if (!!previousSession?.live !== !!VS.session.live) _renderPageTabs();
     sessionReady = true;
     if (STATE.isAdmin && !snap.metadata.fromCache && VS.session.shortRest?.vote) {
@@ -15239,6 +15284,7 @@ function _initListeners() {
 
     VS.characters = next;
     _vttRefreshChatPortraits();
+    if (!STATE.isAdmin && (!wasReady || changed.size)) _refreshMyTeam();
     _syncLiveResolution();
     refreshBastionSessionGoldReminder(VS.session, Object.values(next));
     for (const [id, e] of Object.entries(VS.tokens)) {
@@ -15578,6 +15624,7 @@ function _initListeners() {
       if (!STATE.isAdmin) {
         const _myUid = STATE.user?.uid;
         if (changes.some(ch => ch.doc.data()?.ownerId === _myUid)) _renderPageTabs();
+        else if (changes.some(ch => ch.doc.data()?.characterId)) _refreshMyTeam();
       }
       // Le fog pilote aussi la visibilité/interactivité de tous les tokens.
       if (changes.length)
@@ -17820,6 +17867,37 @@ function _vttToggleRegiePlacementVisibility() {
   _vttRefreshRegiePlacement();
 }
 
+async function _vttBringExpectedPlayers(ids) {
+  const pageId = VS.activePage?.id;
+  if (!STATE.isAdmin || !pageId || !ids.length) return;
+  const adventureId = aid();
+  const uid = STATE.user?.uid;
+  const current = () => adventureId === aid() && pageId === VS.activePage?.id && STATE.isAdmin && uid === STATE.user?.uid;
+  const pending = _requestPlayerReserve();
+  if (pending && !await pending) return;
+  if (!current()) return;
+  const sync = pendingPlayerSync();
+  if (sync) {
+    const known = new Set(Object.values(VS.tokens).map(t => t.data?.characterId));
+    if (ids.some(id => !known.has(id))) {
+      let timer;
+      const timeout = new Promise(resolve => { timer = setTimeout(resolve, 6000); });
+      try { await Promise.race([sync,timeout]); }
+      finally { clearTimeout(timer); }
+      if (!current()) return;
+    }
+  }
+  const reserve = new Map(sceneReserve().filter(t => t.type === 'player').map(t => [t.characterId,t]));
+  const candidates = [...new Set(ids)].map(id => reserve.get(id)).filter(Boolean);
+  if (!candidates.length) {
+    showNotif('Aucun pion disponible en réserve. Vérifie le panneau Placer.', 'info');
+    if (!_distributionOpen) _vttDistributionToggle();
+    return;
+  }
+  if (candidates.length < ids.length) showNotif('Seuls les pions actuellement disponibles sont proposés.', 'info');
+  _startRegiePlacement({ kind:'group', candidates, ids:candidates.map(t => t.id), choosing:true, visible:true });
+}
+
 export async function _vttBringOnlinePlayers(sendAfterPageId = '') {
   if (!STATE.isAdmin || !VS.activePage) return;
   const pageId = VS.activePage.id;
@@ -18055,6 +18133,46 @@ async function _vttRetireToken(tokenId) {
   void _cleanupReserveDuplicates();
 }
 // Le joueur invoque son propre token sur la carte active
+const _pendingPawnRequests = new Map();
+async function _vttRequestPawn(charId) {
+  const uid = STATE.user?.uid, pageId = VS.activePage?.id;
+  if (STATE.isAdmin || !uid || !pageId) return;
+  const character = charactersWithoutPawn(VS.characters,VS.tokens,uid,pageId).find(c => c.id === charId);
+  if (!character) return showNotif('Vérifie la liste de tes personnages : la scène a changé.', 'info');
+  const key = JSON.stringify([aid(),uid,pageId,charId]);
+  const now = Date.now();
+  for (const [k,stamp] of _pendingPawnRequests) if (now - stamp >= 60000) _pendingPawnRequests.delete(k);
+  if (_pendingPawnRequests.has(key) || _chatMsgs.some(m => m.authorId === uid && m.placementRequest?.pageId === pageId
+      && m.placementRequest.charId === charId && now - (m.createdAt?.toMillis?.() || 0) < 60000)) {
+    return showNotif('Ta demande est déjà dans le journal.', 'info');
+  }
+  _pendingPawnRequests.set(key,now);
+  const name = character.nom || 'mon personnage';
+  const payload = {
+    type:'chat', authorId:uid, authorName:STATE.profile?.pseudo || STATE.user?.displayName || 'Joueur',
+    text:`Peux-tu placer ${name} sur la scène ${VS.activePage.name || 'actuelle'} ?`,
+    placementRequest:{pageId,charId}, createdAt:serverTimestamp(),
+  };
+  closeBandPanel();
+  try {
+    const saved = await _vttPublishOptimisticLog(payload,{errorMessage:'La demande de pion n’a pas pu être envoyée.'});
+    if (!saved) _pendingPawnRequests.delete(key);
+    else showNotif(`Demande envoyée pour ${name}.`,'success');
+  } catch (error) {
+    _pendingPawnRequests.delete(key);
+    console.warn('[vtt] demande de pion',error);
+    showNotif('Impossible d’envoyer la demande de pion.','error');
+  }
+}
+
+async function _vttPlaceRequestedPawn(messageId) {
+  if (!STATE.isAdmin) return;
+  const message = _chatMsgs.find(m => m.id === messageId);
+  const character = requestedPawn(message,VS.characters,VS.tokens,VS.activePage?.id);
+  if (!character) return showNotif('Demande expirée, déjà traitée ou sur une autre scène.','info');
+  await _vttBringExpectedPlayers([character.id]);
+}
+
 async function _vttInvokeMyToken(tokenId) {
   if (!VS.activePage) { showNotif('Aucune carte active','error'); return; }
   const uid = STATE.user?.uid; if (!uid) return;
@@ -21050,7 +21168,7 @@ function _vttDistributionToggle() {
 // Toutes les commandes partagent la même carte et le même pupitre.
 function _mountTableBar() {
   const band = document.getElementById('vtt-band');
-  if (STATE.isAdmin) mountTablePreparation(band);
+  if (STATE.isAdmin) mountTablePreparation(band, _vttBringExpectedPlayers);
   const mission = /^mission\/([\w-]+)$/.exec(getRouteSub('vtt') || '');
   if (mission) import('./vtt-mission.js').then(({ mountTableMission }) => {
     if (band.isConnected) mountTableMission(band, mission[1]);
@@ -21136,8 +21254,14 @@ function _buildHtml() {
 <div class="vtt-root" id="vtt-root" data-combat="off"${vttLowFx() ? ' data-vtt-lowfx="1"' : ''}>
   ${mj && CLOUDINARY_ENABLED ? '<input type="file" id="vtt-img-input" accept="image/*" hidden>' : ''}
 
-  <!-- Régie : préparation à gauche, séance et combat à droite. -->
+  <!-- La séance reste identifiable à gauche, loin du lancement de combat. -->
   <header class="vtt-band" id="vtt-band">
+    ${mj ? `<div class="vtt-session-pair" role="group" aria-label="Séance de jeu">
+      <button type="button" class="vtt-session-switch" id="vtt-session-btn" data-vtt-fn="_vttSessionMenu" aria-controls="vtt-band-panel" aria-expanded="false" aria-haspopup="dialog" disabled>
+        <i aria-hidden="true"></i><span aria-live="polite">Séance…</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+      </button>
+      <button type="button" id="vtt-session-group" aria-controls="vtt-band-panel" aria-expanded="false">Groupe</button>
+    </div>` : ''}
     ${mj ? `<div class="vtt-prep" role="group" aria-label="Préparer la scène">
       <button id="vtt-scenes" type="button" aria-controls="vtt-scene-reel" aria-expanded="false" aria-label="Scènes" title="Afficher ou masquer les scènes" data-vtt-fn="_vttReelToggle">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 5v14M17 5v14M2 10h5m10 0h5M2 14h5m10 0h5"/></svg><span>Scènes</span>
@@ -21157,12 +21281,11 @@ function _buildHtml() {
         <div id="vtt-weather" class="vtt-weather"></div>
         <div id="vtt-timer" class="vtt-timer" aria-live="off"></div>
       </div>
-      ${mj ? `<div class="vtt-combat-start" role="group" aria-label="Déroulement du combat">
-        <button type="button" data-vtt-fn="_vttToggleCombat" title="Démarrer le combat et réinitialiser les actions et déplacements" aria-label="Démarrer le combat">${_vttToolIcon('fight')}<span>Combat</span></button>
-        <button type="button" data-vtt-fn="_vttNextRound" title="Avancer d’un tour hors combat (états, effets et invocations)" aria-label="Passer un tour hors combat">${_vttToolIcon('step')}</button>
-      </div>
-      <button type="button" class="vtt-session-switch" id="vtt-session-btn" data-vtt-fn="_vttToggleSessionLive" title="Démarrer la session et prévenir les joueurs qui rejoignent">Démarrer la session</button>` : ''}
     </div>
+    ${mj ? `<div class="vtt-combat-start" role="group" aria-label="Déroulement du combat">
+      <button type="button" id="vtt-combat-btn" data-vtt-fn="_vttStartCombat" aria-label="Lancer le combat" disabled>${_vttToolIcon('fight')}<span><span>Lancer le </span>combat</span></button>
+      <button type="button" data-vtt-fn="_vttNextRound" title="Avancer d’un tour hors combat (états, effets et invocations)" aria-label="Passer un tour hors combat">${_vttToolIcon('step')}</button>
+    </div>` : ''}
     <button type="button" id="vtt-immersion" aria-label="Mode immersion" aria-pressed="false" title="Masquer la navigation (F)">${_vttToolIcon('expand')}</button>
   </header>
   ${mj ? '<nav class="vtt-reel" id="vtt-scene-reel" aria-label="Scènes de la table" hidden></nav>' : ''}
@@ -21722,7 +21845,8 @@ export const VTT_ACTIONS = {
   _hideActBar,
   _vttToggleHudCollapse,
   _aimCancel,
-  _vttToggleSessionLive,
+  _vttSessionMenu,
+  _vttStartCombat,
   _vttToggleTheme: () => toggleTheme(),
   // Mode performance : bascule live (coupe les ombres des tokens + bride le DPR).
   // Persisté par client ; le joueur qui lag l'active et retrouve du FPS.
@@ -21934,6 +22058,9 @@ export const VTT_ACTIONS = {
   _vttSkillFilterClear,
   _vttSwitchCharacterBuild,
   _vttMyTeam,
+  _vttRequestPawn,
+  _vttPlaceRequestedPawn,
+  _vttOpenReactions,
   _vttInvokeMyToken,
   _vttKickPresence, _vttPresenceMenu,
   _vttLibDelFolder,

@@ -18,7 +18,10 @@ export function setActionPending(el) {
   el.dataset.actionPending = 'true';
   el.dataset.pendingWasDisabled = el.disabled ? 'true' : 'false';
   el.setAttribute('aria-busy', 'true');
-  if ('disabled' in el) el.disabled = true;
+  // Désactiver le bouton qui ouvre une fenêtre après un import lui retire
+  // le focus avant qu’elle puisse retenir où le rendre. Le dispatcher filtre
+  // déjà les doubles clics sur data-action-pending.
+  if ('disabled' in el && el.dataset.actionKeepFocus === undefined) el.disabled = true;
   el.classList.add('is-action-pending');
   el._pendingTimer = setTimeout(() => {
     if (el.dataset.actionPending === 'true') el.classList.add('is-action-pending-visible');
@@ -31,7 +34,7 @@ export function clearActionPending(el) {
   clearTimeout(el?._pendingTimer);
   if (!el || el.dataset.actionPending !== 'true') return;
   delete el._pendingTimer;
-  if ('disabled' in el && el.dataset.pendingWasDisabled !== 'true') el.disabled = false;
+  if ('disabled' in el && el.dataset.actionKeepFocus === undefined && el.dataset.pendingWasDisabled !== 'true') el.disabled = false;
   delete el.dataset.pendingWasDisabled;
   delete el.dataset.actionPending;
   el.removeAttribute('aria-busy');

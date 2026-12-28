@@ -1,3 +1,4 @@
+import { adminHeading } from '../../shared/admin-ui.js';
 import { _esc, plural as _plural } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import { openModal, closeModalDirect, setModalCloseGuard, clearModalCloseGuard } from '../../shared/modal.js';
@@ -56,11 +57,8 @@ export async function openEmoteAdminModal({ emotes = [], save, onSaved } = {}) {
   };
 
   openModal('Émotes', `
-    <div class="vtt-ea-shell" id="vtt-emote-admin" tabindex="-1">
-      <header class="vtt-ea-head">
-        <div><h2>Émotes</h2><p>Envoyées sur les tokens et tapées <code>:nom:</code> dans le chat. L’ordre ici est celui de l’onglet « Toutes » des joueurs.</p></div>
-        <button type="button" class="vtt-ea-close" data-ea-action="close" aria-label="Fermer">${_icon('close')}</button>
-      </header>
+    <div class="vtt-ea-shell" data-mj-dialog id="vtt-emote-admin" tabindex="-1">
+      ${adminHeading('user-circle', 'Émotes', 'Glisse les émotes pour les réordonner. Dans le chat, saisis :nom: pour les envoyer.', 'data-ea-action="close"')}
       <div class="vtt-ea-main">
         <section class="vtt-ea-library"><div class="vtt-ea-tools" data-ea-tools></div><div class="vtt-ea-grid" data-ea-grid aria-label="Bibliothèque d’émotes"></div></section>
         <aside class="vtt-ea-inspector" data-ea-inspector aria-label="Détails de l’émote"></aside>
@@ -151,7 +149,7 @@ export async function openEmoteAdminModal({ emotes = [], save, onSaved } = {}) {
     const fresh = state.draft.filter(isNew).length;
     if ((state.filter === 'issues' && !issues) || (state.filter === 'new' && !fresh)) state.filter = 'all';
     $('[data-ea-tools]').innerHTML = `
-      <label class="vtt-ea-search">${_icon('search')}<input value="${_esc(state.query)}" data-ea-query placeholder="Rechercher un nom ou un alias…" autocomplete="off"></label>
+      <label class="vtt-ea-search">${_icon('search')}<input value="${_esc(state.query)}" data-ea-query aria-label="Rechercher une émote" placeholder="Nom ou alias…" autocomplete="off"></label>
       <button type="button" class="vtt-ea-filter${state.filter === 'all' ? ' is-active' : ''}" data-ea-filter="all">Toutes <b>${state.draft.length}</b></button>
       ${issues ? `<button type="button" class="vtt-ea-filter is-error${state.filter === 'issues' ? ' is-active' : ''}" data-ea-filter="issues">À corriger <b>${issues}</b></button>` : ''}
       ${fresh ? `<button type="button" class="vtt-ea-filter is-new${state.filter === 'new' ? ' is-active' : ''}" data-ea-filter="new">Nouvelles <b>${fresh}</b></button>` : ''}
@@ -159,8 +157,8 @@ export async function openEmoteAdminModal({ emotes = [], save, onSaved } = {}) {
         <button type="button" class="vtt-ea-btn ghost small" data-ea-action="menu" aria-expanded="${state.menu}">Importer…</button>
         ${state.menu ? `<div class="vtt-ea-menu">
           <button type="button" data-ea-action="pick"><b>Images depuis l’ordinateur</b><small>Plusieurs à la fois, ou glisse-les sur la fenêtre.</small></button>
-          <hr><div class="vtt-ea-menu-form"><b>Depuis une URL</b><div><input data-ea-add-url placeholder="https://…/rire.png"><button type="button" class="vtt-ea-btn ghost small" data-ea-action="add-url">Ajouter</button></div></div>
-          <hr><div class="vtt-ea-menu-form"><b>Dossier GitHub du repo</b><small>Toutes les images, sans doublon de nom ni de fichier.</small><div><input data-ea-github-path value="${_esc(localStorage.getItem('vtt-emote-gh-folder') || 'images/emotes')}"><button type="button" class="vtt-ea-btn ghost small" data-ea-action="github">Importer</button></div></div>
+          <hr><div class="vtt-ea-menu-form"><b>Depuis une URL</b><div><input data-ea-add-url aria-label="URL de l’émote" placeholder="https://…/rire.png"><button type="button" class="vtt-ea-btn ghost small" data-ea-action="add-url">Ajouter</button></div></div>
+          <hr><div class="vtt-ea-menu-form"><b>Dossier GitHub</b><small>Les noms et fichiers déjà présents sont ignorés.</small><div><input aria-label="Chemin du dossier GitHub" data-ea-github-path value="${_esc(localStorage.getItem('vtt-emote-gh-folder') || 'images/emotes')}"><button type="button" class="vtt-ea-btn ghost small" data-ea-action="github">Importer</button></div></div>
           ${CLOUDINARY_ENABLED ? `<hr><div class="vtt-ea-menu-form"><b>Sous-dossier Cloudinary</b><small>Les nouvelles images iront dans <code>emotes/${_esc(state.folder || '…')}</code>.</small><input data-ea-folder value="${_esc(state.folder)}" placeholder="optionnel"></div>` : ''}
         </div>` : ''}
       </div>
@@ -169,6 +167,14 @@ export async function openEmoteAdminModal({ emotes = [], save, onSaved } = {}) {
 
   function renderGrid() {
     state.refreshAfterDrag = false;
+    if (!state.draft.length && !state.query) {
+      $('[data-ea-grid]').innerHTML = `<button type="button" class="mj-upload" data-ea-action="pick">
+        ${_icon('plus')}<b>Ajouter des émotes</b>
+        <span>Dépose tes images ici ou sélectionne des fichiers.</span>
+        <small>Pour une URL ou un dossier GitHub, utilise « Importer ».</small>
+      </button>`;
+      return;
+    }
     const list = visible();
     $('[data-ea-grid]').innerHTML = list.map(item => {
       const problem = blocking().get(item.id);

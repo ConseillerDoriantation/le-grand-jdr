@@ -141,6 +141,22 @@ test('la croix d’une confirmation vaut annulation et laisse la modale de fond 
   closeModalDirect();
 });
 
+test('confirmation MJ compacte : annuler en premier, brouillon conservé et style limité à cette demande', async () => {
+  openModal('Édition', '<form>Brouillon</form>');
+  const answer = confirmModal('Valider ?', { compact: true, danger: false, confirmLabel: 'Valider <2>' });
+  assert.match(body.innerHTML, /class="modal-confirm-compact"/);
+  assert.match(body.innerHTML, /id="cm-cancel" data-modal-initial-focus[\s\S]*id="cm-confirm" class="primary"/);
+  assert.match(body.innerHTML, /Valider &lt;2&gt;/);
+  closeModalDirect();
+  assert.equal(await answer, false);
+  assert.equal(body.innerHTML, '<form>Brouillon</form>');
+  const other = confirmModal('Supprimer ?');
+  assert.doesNotMatch(body.innerHTML, /modal-confirm-compact/);
+  closeModalDirect();
+  assert.equal(await other, false);
+  closeModalDirect();
+});
+
 test('un prompt destructif rend son action principale explicitement dangereuse', async () => {
   openModal('Statistiques', '<div>Données</div>');
   const answer = promptModal('Tape EFFACER', {

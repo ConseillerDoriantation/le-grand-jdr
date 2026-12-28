@@ -36,6 +36,27 @@ test('la présence est limitée au VTT et ses lecteurs ne restent pas actifs glo
   assert.match(rules, /match \/presence\/\{uid\}[\s\S]*?allow create, update:[\s\S]*?allow delete:[\s\S]*?isAdvAdmin\(adventureId\)/);
 });
 
+test('préparation, aperçu des fusions et laboratoire : aucun accès réseau sur les interactions locales', () => {
+  const cached = firestore.match(/export function getCachedDocData\([^]*?\n\}/)?.[0];
+  assert.ok(cached);
+  assert.match(cached, /_liveDocs\.get\(/);
+  assert.match(cached, /_cacheGet\(/);
+  const localOnly = [
+    'features/vtt/vtt-session-context', 'features/vtt/vtt-preparation', 'shared/table-session',
+    'features/characters/build-lab', 'shared/build-lab',
+    'features/stats-session-merge', 'shared/stats-session-groups',
+  ].map(name => readSource(new URL(`../assets/js/${name}.js`, import.meta.url)));
+  for (const src of [cached, ...localOnly]) {
+    assert.doesNotMatch(src, /\b(?:getDocs?|getDocData(?:Silent)?|loadStats|loadCollection(?:Where)?|onSnapshot|subscribe(?:Doc|Collection)|watch(?:Page)?(?:Doc|Collection)?|saveDoc|mutateInCol|updateInCol)\s*\(/);
+  }
+});
+
+test('bilan MJ : reprend le butin en mémoire et ne parcourt pas le journal du VTT', () => {
+  const review = readSource(new URL('../assets/js/features/vtt/vtt-session-review.js', import.meta.url));
+  assert.match(review, /peekTableLoot\(\)\s*\|\|\s*getDocData\('vtt',\s*'loot'/);
+  assert.doesNotMatch(review, /['"]vttLog(?:Gm)?['"]|\b(?:loadCollection|subscribeDoc|subscribeCollection|onSnapshot|setInterval)\s*\(/);
+});
+
 test('les interactions continues limitent les écritures tout en forçant leur état final', () => {
   assert.match(vtt, /const KEYBOARD_REMOTE_SYNC_MS = 600/);
   assert.match(ruler, /const MJ_RULER_THROTTLE = 600/);
@@ -161,7 +182,7 @@ test('Ctrl+K et la page Admin ne relisent plus des catalogues entiers sans besoi
   assert.match(palette, /const shallow = await _loadEntries\(\{ deep: false \}\)/);
   assert.match(palette, /_ensureDeepEntriesForQuery\(requestedQuery\)/);
   assert.match(palette, /getCachedCollection\(col\)/);
-  assert.match(pages, /loadCollectionWhere\('vttTokens', 'type', 'in', \['player', 'npc'\]\)/);
+  assert.match(pages, /loadCollectionWhere\('vttTokens', 'type', 'in', \['player', 'npc'\](?:, \{ throwOnError: true \})?\)/);
   // Les règles évaluent isAdmin() (lecture de users/{uid}) en dernier.
   assert.match(rules, /hasEmailAccess\(adv\) \|\|\s*isAdmin\(\)/);
 });

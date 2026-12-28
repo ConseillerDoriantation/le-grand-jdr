@@ -368,13 +368,21 @@ export function confirmModal(message, {
   cancelLabel  = 'Annuler',
   danger       = true,
   icon         = '⚠️',
+  compact      = false,
 } = {}) {
   return new Promise((resolve) => {
     const btnColor   = danger ? '#ff6b6b' : 'var(--gold)';
     const btnBg      = danger ? 'rgba(255,107,107,.12)' : 'rgba(79,140,255,.12)';
     const btnBorder  = danger ? 'rgba(255,107,107,.35)' : 'rgba(79,140,255,.35)';
 
-    const bodyHtml = `
+    const bodyHtml = compact ? `
+      <div class="modal-confirm-compact">
+        <div id="cm-message">${message}</div>
+        <footer>
+          <button type="button" id="cm-cancel" data-modal-initial-focus>${_esc(cancelLabel)}</button>
+          <button type="button" id="cm-confirm" class="${danger ? 'danger' : 'primary'}">${_esc(confirmLabel)}</button>
+        </footer>
+      </div>` : `
       <div style="display:flex;flex-direction:column;align-items:center;gap:1rem;
         padding:.5rem 0 .25rem;text-align:center">
         <div style="font-size:2rem;line-height:1">${icon}</div>

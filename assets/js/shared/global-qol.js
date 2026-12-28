@@ -1106,7 +1106,8 @@ function _initSearchShortcuts() {
       || target?.isContentEditable;
 
     if (event.key === '/' && !editing && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      const search = _visibleLocalSearch();
+      const menu = target.closest?.('#adventure-switcher');
+      const search = menu ? menu.querySelector(LOCAL_SEARCH_SELECTOR) : _visibleLocalSearch();
       if (!search) return;
       event.preventDefault();
       search.focus({ preventScroll: true });

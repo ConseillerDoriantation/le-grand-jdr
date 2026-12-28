@@ -12,6 +12,16 @@ export function spellValidationState(spell) {
   return 'ok';
 }
 
+/** Même décision depuis la fiche et depuis la console, sans modifier l'original. */
+export function reviewedSpell(spell, verdict, note) {
+  const updated = { ...spell, mjValidation: verdict, mjValidated: verdict === 'ok' };
+  if (note != null) updated.mjNotes = note.trim();
+  delete updated.mjReviewed;
+  if (verdict === 'no') updated.actif = false;
+  else if (isAlwaysPreparedSpell(spell)) updated.actif = true;
+  return updated;
+}
+
 /** Indique si un sort actif consomme réellement un emplacement du Deck. */
 export function spellUsesDeckSlot(spell) {
   return !!spell?.actif && !isAlwaysPreparedSpell(spell);

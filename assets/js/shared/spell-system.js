@@ -1,3 +1,4 @@
+import { adminHeading } from './admin-ui.js';
 import { _esc, plural as _plural } from './html.js';
 import { jsonClone as _clone } from './clone.js';
 import { LEGACY_RUNES, NEW_RUNES, isRuneV2, recipeRunes, runeQuote } from './rune-forge.js';
@@ -311,9 +312,9 @@ function _ssRunesLabel(spell) {
 
 function _ssModeSection(counts) {
   const cards = [
-    ['runes', 'ᚱ', 'Forge de runes', 'Noyau + runes cumulables, effets dérivés et résonances. Coût calculé par le barème.'],
-    ['classic', '✦', 'Sorts classiques', 'Effets directs : dégâts ou soin, portée, zone, état et durée. Coût saisi sur chaque sort.'],
-  ].map(([mode, icon, title, description]) => `<button type="button" class="ss2-mode${_ssDraft.mode === mode ? ' on' : ''}" data-action="_ssMode" data-mode="${mode}" aria-pressed="${_ssDraft.mode === mode}"><span class="ss2-mi">${icon}</span><span><b>${title}</b><small>${description}</small></span><span class="ss2-mc">${_plural(counts.mode[mode], 'sort')}</span></button>`).join('');
+    ['runes', 'Forge de runes', 'Noyau + runes cumulables, effets dérivés et résonances. Coût calculé par le barème.'],
+    ['classic', 'Sorts classiques', 'Effets directs : dégâts ou soin, portée, zone, état et durée. Coût saisi sur chaque sort.'],
+  ].map(([mode, title, description]) => `<button type="button" class="ss2-mode${_ssDraft.mode === mode ? ' on' : ''}" data-action="_ssMode" data-mode="${mode}" aria-pressed="${_ssDraft.mode === mode}"><span class="ss2-mi" aria-hidden="true"></span><span><b>${title}</b><small>${description}</small></span><span class="ss2-mc">${_plural(counts.mode[mode], 'sort')}</span></button>`).join('');
   return `<section class="ss2-sec"><div class="ss2-sec-h"><span class="ss2-label">Forge par défaut</span><span class="ss2-sp"></span><span class="ss2-hint">Proposée à la création d’un nouveau sort</span></div><div class="ss2-modes">${cards}</div><p class="ss2-plain-note">Aucune conversion : les sorts existants gardent leur forge et restent modifiables avec elle.</p></section>`;
 }
 
@@ -665,6 +666,6 @@ export async function openSpellSystemAdmin() {
   _ssSaved = _draftFromConfig(_config || DEFAULT_CONFIG);
   _ssDraft = _clone(_ssSaved);
   _ssRecalc = 'keep'; _ssAsk = null; _ssSaving = false; _ssInvalidCells.clear();
-  openModal('', `<div class="ss2"><header class="ss2-head"><div><h2>Système de sorts</h2><small>Forge par défaut, ressources de lancement et barème des briques.</small></div><span class="ss2-sp"></span><button type="button" class="ss2-close" data-action="_ssClose" aria-label="Fermer">×</button></header><main class="ss2-main" id="ss2-main">${_ssMainHtml()}</main><footer class="ss2-foot" id="ss2-foot">${_ssFootHtml()}</footer></div>`);
+  openModal('Système de sorts', `<div class="ss2" data-mj-dialog>${adminHeading('star', 'Système de sorts', 'Mode de création, ressources et coût des runes.', 'data-action="_ssClose"')}<main class="ss2-main" id="ss2-main">${_ssMainHtml()}</main><footer class="ss2-foot" id="ss2-foot">${_ssFootHtml()}</footer></div>`);
   _ssSyncGuard();
 }

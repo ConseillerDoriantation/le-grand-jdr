@@ -15,7 +15,7 @@ import { charSession } from '../../shared/char-session.js';
 import { openModal, updateModalContent, closeModalDirect } from '../../shared/modal.js';
 import { showNotif } from '../../shared/notifications.js';
 import { _esc, _nl2br } from '../../shared/html.js';
-import { spellValidationState, isAlwaysPreparedSpell } from '../../shared/spell-deck.js';
+import { spellValidationState, reviewedSpell } from '../../shared/spell-deck.js';
 import { spellPlayDiff } from '../../shared/spell-validation.js';
 import { loadDamageTypes } from '../../shared/damage-types.js';
 import { loadSpellMatrices } from '../../shared/spell-matrices.js';
@@ -26,6 +26,7 @@ import { spellFacts, spellEffectLines, spellCompositionTags, spellCompositionIco
 import { getArmorSetData } from './data.js';
 
 let _selKey = '';
+let _selectedVersion = '';
 let _conditions = [];
 
 const _itemKey = (c, s, idx) => `${c.id}:${s?.id || `#${idx}`}`;
@@ -103,6 +104,7 @@ function _render(first = false) {
   const items = _pendingItems();
   if (!items.some(it => it.key === _selKey)) _selKey = items[0]?.key || '';
   const current = items.find(it => it.key === _selKey) || null;
+  _selectedVersion = current ? JSON.stringify(current.s) : '';
   const list = items.map(it => {
     const k = _kind(it.s);
     return `<button type="button" class="cs-review-item${it.key === _selKey ? ' is-sel' : ''}" data-action="_reviewPick" data-key="${_esc(it.key)}" aria-pressed="${it.key === _selKey}">
@@ -129,17 +131,27 @@ function _render(first = false) {
   else updateModalContent('Sorts à valider', body, { subtitle });
 }
 
-/** Ouvre la file. focus = { charId, spellId?, idx? } pour présélectionner un sort. */
-export async function openSpellReview(focus = {}) {
+/** Mêmes bibliothèques pour la prélecture en console et la fiche détaillée. */
+export async function prepareSpellReview() {
   if (!STATE.isAdmin) return;
+  const advId = STATE.adventure?.id;
   try {
     const [damageTypes, matrices, conditions] = await Promise.all([loadDamageTypes(), loadSpellMatrices(), loadConditionLibrary()]);
+    if (STATE.adventure?.id !== advId) return;
     setSpellCaches(matrices, damageTypes);
     _conditions = Array.isArray(conditions) ? conditions : [];
     setConditionsLibCache(_conditions);
+    return _stateLabel;
   } catch (err) {
     console.warn('[sorts] file de validation : bibliothèques indisponibles', err);
   }
+}
+
+/** Ouvre la file. focus = { charId, spellId?, idx? } pour présélectionner un sort. */
+export async function openSpellReview(focus = {}) {
+  const advId = STATE.adventure?.id;
+  await prepareSpellReview();
+  if (!STATE.isAdmin || STATE.adventure?.id !== advId) return;
   const c = (STATE.characters || []).find(x => x.id === focus.charId);
   if (c) {
     const idx = focus.spellId ? (c.deck_sorts || []).findIndex(s => s?.id === focus.spellId) : Number(focus.idx);
@@ -154,21 +166,23 @@ async function _decide(verdict) {
   const items = _pendingItems();
   const pos = items.findIndex(it => it.key === _selKey);
   const item = items[pos];
-  if (!item) return;
+  if (!item || _selectedVersion !== JSON.stringify(item.s)) {
+    showNotif('Cette demande a changé. Relis-la avant de prendre ta décision.', 'warning');
+    _render();
+    return;
+  }
   const { c } = item;
   const sorts = [...(c.deck_sorts || [])];
   const idx = item.s.id ? sorts.findIndex(s => s?.id === item.s.id) : item.idx;
   if (!sorts[idx]) { showNotif('Sort introuvable : il a peut-être été modifié entre-temps.', 'warning'); _render(); return; }
   const note = document.getElementById('rv-note')?.value?.trim() ?? (sorts[idx].mjNotes || '');
-  const next = { ...sorts[idx], mjValidation: verdict, mjValidated: verdict === 'ok', mjNotes: note };
-  delete next.mjReviewed;   // le MJ a tranché : plus de diff à montrer
-  if (verdict !== 'ok') next.actif = false;
-  else if (isAlwaysPreparedSpell(next)) next.actif = true;
+  const next = reviewedSpell(sorts[idx], verdict, note);
   sorts[idx] = next;
   if (!(await trySave('characters', c.id, { deck_sorts: sorts }))) return;
   // Copies locales du perso (liste de l'aventure, fiche ouverte) : même contenu.
   c.deck_sorts = sorts;
   [STATE.activeChar, charSession.getCurrentChar()].forEach(x => { if (x && x !== c && x.id === c.id) x.deck_sorts = sorts; });
+  document.dispatchEvent(new CustomEvent('app:spell-reviewed'));
   showNotif(`${next.nom || 'Sort'} ${verdict === 'ok' ? 'validé' : 'refusé'}.`, verdict === 'ok' ? 'success' : 'info');
   // Suivant : celui qui suivait dans la file (sinon le premier restant).
   const rest = _pendingItems();
@@ -184,9 +198,13 @@ async function _decide(verdict) {
 async function _openChar() {
   const item = _pendingItems().find(it => it.key === _selKey);
   if (!item) return;
-  STATE.pendingSpellFocus = { charId: item.c.id, spellId: item.s.id || '', idx: item.idx };
   closeModalDirect();
-  setTargetCharacter(item.c.id, 'sorts');
+  await openReviewedSpell(item.c.id, item.s.id, item.idx);
+}
+
+export async function openReviewedSpell(charId, spellId, idx) {
+  STATE.pendingSpellFocus = { charId, spellId: spellId || '', idx };
+  setTargetCharacter(charId, 'sorts');
   const { navigate } = await import('../../core/navigation.js');
   navigate('characters');
 }

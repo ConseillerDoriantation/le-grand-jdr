@@ -1,13 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { restoreSpell } from '../assets/js/shared/recovery-plan.js';
 
 const forms = readFileSync(new URL('../assets/js/features/characters/forms.js', import.meta.url), 'utf8');
 const spells = readFileSync(new URL('../assets/js/features/characters/spells.js', import.meta.url), 'utf8');
 
 test('supprimer un sort restaure uniquement ce sort et revient en arrière si Firestore refuse', () => {
   assert.match(forms, /async function _commitDeckSorts[\s\S]*c\.deck_sorts = rollback;/);
-  assert.match(forms, /restored\.splice\(Math\.min\(idx, restored\.length\), 0, removed\)/);
+  assert.match(forms, /await recoverEntry\(entry\)/);
+  const task = { index:1,spell:{id:'b',actif:true,catId:'deleted'} };
+  const live = { deck_sorts:[{id:'a',actif:true},{id:'other'}] };
+  const result = restoreSpell(live,task,1);
+  assert.deepEqual(result.deck_sorts,[{id:'a',actif:true},{id:'b',actif:false,catId:''},{id:'other'}]);
+  assert.throws(() => restoreSpell(result,task,2), /déjà présent/);
+  assert.equal(restoreSpell(live, task, 3).deck_sorts[1].actif,true);
+  assert.equal(live.deck_sorts.length,2);
   assert.doesNotMatch(forms, /_restoreDeckSorts\(c, prev\)/);
 });
 

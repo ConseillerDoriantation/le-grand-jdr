@@ -38,5 +38,5 @@ export function actionSupplies(inventory, option, worn = new Set()) {
   const consume = [];
   if (used != null) consume.push({ indices:[used], name:items[used].nom });
   if (need && ingredients.length >= need) consume.push({ indices:ingredients.slice(0,need), name:material.nom });
-  return { stock, need, have:ingredients.length, consume };
+  return { stock, need, have:ingredients.length, ingredients, consume };
 }

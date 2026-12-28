@@ -8,21 +8,24 @@ import { buildGoldAccount } from '../../shared/ledger-logic.js';
 import { randomId } from '../../shared/ids.js';
 import { utf8Length } from '../../shared/html.js';
 
-export function inventoryUse(c, opt) {
+export function inventoryUse(c, opt, cache = null) {
   const meta = opt._itemAction;
-  const worn = new Set();
-  if (meta || opt.consumable?.nom) {
-    for (const index of resolveEquippedInventoryIndices(c || {}).values()) worn.add(index);
-  }
-  const inHand = meta && !meta.consommable && new Set(worn);
-  if (meta?.consommable || opt.consumable?.nom) {
+  if (!meta && !opt.consumable?.nom) return actionSupplies(c?.inventaire,opt);
+  // Partagé seulement pendant un rendu du menu. Recalcul au moment du jet.
+  const found = cache?.get(c) || {};
+  const equipped = found.equipped ??= new Set(resolveEquippedInventoryIndices(c || {}).values());
+  const inHand = meta && !meta.consommable && equipped;
+  const acrossBuilds = meta?.consommable || opt.consumable?.nom;
+  if (acrossBuilds && !found.worn) {
+    found.worn = new Set(equipped);
     for (const build of Array.isArray(c?.builds) ? c.builds : []) {
       if (!build?.equipement || build.id === c.activeBuildId) continue;
       const view = { inventaire:c.inventaire, equipement:build.equipement };
-      for (const index of resolveEquippedInventoryIndices(view, {linkedOnly:true}).values()) worn.add(index);
+      for (const index of resolveEquippedInventoryIndices(view, {linkedOnly:true}).values()) found.worn.add(index);
     }
   }
-  const plan = actionSupplies(c?.inventaire,opt,worn);
+  cache?.set(c,found);
+  const plan = actionSupplies(c?.inventaire,opt,acrossBuilds ? found.worn : equipped);
   if (meta && !plan.stock.length) {
     plan.error = `${meta.itemNom || 'Objet'} indisponible dans l’inventaire.`;
   } else if (inHand && !plan.stock.some(i => inHand.has(i))) {

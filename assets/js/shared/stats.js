@@ -44,6 +44,7 @@ import {
 } from './stats-session-data.js';
 import { localDayKey } from './format.js';
 import { randomId } from './ids.js';
+import { sessionLink } from './table-session.js';
 
 function _statsRef() {
   const aid = getCurrentAdventureId();   // id canonique (même source que le VTT)
@@ -218,12 +219,12 @@ if (typeof document !== 'undefined') {
   window.addEventListener('pagehide', flushNow);
 }
 
-export async function registerStatsSession({ key = '', date = '', startedAt = Date.now() } = {}) {
+export async function registerStatsSession({ key = '', date = '', startedAt = Date.now(), context = null } = {}) {
   const sessionKey = String(key || '').trim();
   if (!sessionKey) return false;
   const dateKey = /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? String(date) : statsDateKey();
   const previous = _mem?.sessions?.[sessionKey] || {};
-  const entry = { ...previous, date: dateKey, startedAt: Math.max(0, Math.trunc(Number(startedAt) || Date.now())) };
+  const entry = { ...previous, ...sessionLink(context), date: dateKey, startedAt: Math.max(0, Math.trunc(Number(startedAt) || Date.now())) };
   const saved = await bumpStats({ sessions: { [sessionKey]: entry } });
   if (saved && _mem) (_mem.sessions ??= {})[sessionKey] = entry;
   return saved;
@@ -249,6 +250,14 @@ export async function loadStats({ throwOnError = false } = {}) {
 export function forgetRemovedCharacterStats(adventureId, charId) {
   if (getCurrentAdventureId() !== adventureId || !_mem) return;
   _mem = hideRemovedCharacterStats({ ..._mem, removedCharacters: { ..._mem.removedCharacters, [charId]: true } });
+}
+
+// Un prochain record ne doit pas écraser un maximum fraîchement restauré.
+export function restoreCharacterStatsMirror(adventureId, charId, counters) {
+  if (getCurrentAdventureId() !== adventureId || !_mem) return;
+  if (_mem.removedCharacters) delete _mem.removedCharacters[charId];
+  if (counters) (_mem.chars ??= {})[charId] = counters;
+  else _mem = null;
 }
 
 // Remise à zéro de toutes les statistiques de l'aventure (MJ).

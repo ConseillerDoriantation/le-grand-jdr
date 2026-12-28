@@ -11,7 +11,6 @@ import { isToggleable, isFeatureEnabled } from '../shared/features.js';
 import { avatarSrcOf } from '../shared/avatar.js';
 import { routeUrl } from '../shared/route.js';
 import { getCurrentAdventureId, saveDoc, subscribeDoc } from '../data/firestore.js';
-import { openModal } from '../shared/modal.js';
 import { adventureChoice, adventureEmblem, adventureIcon as avIcon, adventureSearchKey } from '../shared/adventure-display.js';
 
 // Masque le splash de boot dès qu'un écran principal est prêt à s'afficher.
@@ -20,61 +19,134 @@ function _hideBootSplash() {
   if (el) el.style.display = 'none';
 }
 
-// ── Switcher d'aventure (disponible dès le chargement) ────────────────────────
-export function openAdventureSwitcher() {
+// ── Changement d'aventure : liste locale, sans interrompre la page ────────────
+let adventureMenu;
+
+export function closeAdventureSwitcher() {
+  if (!adventureMenu) return;
+  const { root, trigger, controller } = adventureMenu;
+  adventureMenu = null;
+  controller.abort();
+  trigger.setAttribute('aria-expanded', 'false');
+  trigger.removeAttribute('aria-controls');
+  root.remove();
+}
+
+export function openAdventureSwitcher(trigger, event) {
+  const toggleOff = adventureMenu && adventureMenu.trigger === trigger;
+  closeAdventureSwitcher();
+  if (toggleOff) return;
   const adventures = STATE.adventures || [];
-  if (adventures.length <= 1) return navigate('aventures');
+  if (adventures.length <= 1 || !trigger) return navigate('aventures');
   const current = adventures.find(adv => adv.id === STATE.adventure?.id);
   const others = adventures.filter(adv => adv !== current);
   const uid = STATE.user?.uid;
   const rows = others.filter(adv => adv.status !== 'archived');
   const archived = others.filter(adv => adv.status === 'archived');
   const choices = list => list.map(adv => adventureChoice(adv, uid)).join('');
-  openModal('Changer d’aventure', `<div class="av-switch">
-    <header class="av-modal-head"><h2>Changer d’aventure</h2>
-      <button type="button" class="av-close" data-action="_layoutCloseModal" aria-label="Fermer">${avIcon('x')}</button>
-    </header>
-    ${current ? adventureChoice(current, uid, { current: true }) : ''}
+  const root = document.createElement('section');
+  root.className = 'av-switch';
+  root.id = 'adventure-switcher';
+  root.setAttribute('aria-label', 'Changer d’aventure');
+  root.tabIndex = -1;
+  root.innerHTML = `
     ${others.length >= 4 ? `<label class="av-search">${avIcon('search')}
-      <input type="search" placeholder="Rechercher une autre aventure" aria-label="Rechercher une autre aventure" data-modal-initial-focus>
+      <input type="search" placeholder="Rechercher une autre aventure" aria-label="Rechercher une autre aventure" autocomplete="off" data-search-own-escape>
     </label>` : ''}
     <div class="av-switch-list">
+      ${current ? adventureChoice(current, uid, { current: true }) : ''}
       ${choices(rows)}
-      ${archived.length ? `<details${rows.length ? '' : ' open'}><summary>${avIcon('chevron')}Archivées (${archived.length})</summary>${choices(archived)}</details>` : ''}
+      ${archived.length ? `<details${rows.length ? '' : ' open'}><summary>${avIcon('chevron')}<span>Archivées (${archived.length})</span></summary>${choices(archived)}</details>` : ''}
       <p role="status" hidden>Aucune aventure ne correspond à la recherche.</p>
     </div>
-    <footer><button type="button" class="av-all" data-action="_advSwitchAll">${avIcon('compass')}Toutes mes aventures${avIcon('arrow-right')}</button></footer>
-  </div>`);
-
-  const root = document.querySelector('#modal-body .av-switch');
-  if (!root) return;
+    <footer><button type="button" class="av-all" data-action="_advSwitchAll">${avIcon('compass')}Toutes mes aventures${avIcon('arrow-right')}</button></footer>`;
+  const controller = new AbortController();
+  const { signal } = controller;
+  adventureMenu = { root, trigger, controller };
+  trigger.setAttribute('aria-controls', root.id);
+  trigger.setAttribute('aria-expanded', 'true');
+  document.body.append(root);
   const search = root.querySelector('input');
   const archive = root.querySelector('details');
+  const archiveLabel = archive?.querySelector('summary span');
+  const selected = root.querySelector('.is-current');
+  const list = root.querySelector('.av-switch-list');
   const buttons = [...root.querySelectorAll('button.av-choice')];
   const keys = buttons.map(button => adventureSearchKey(button.querySelector('strong').textContent));
+  // Hors du conteneur défilant de la barre latérale. Le clavier tactile
+  // réduit la hauteur disponible sans forcément redimensionner la fenêtre.
+  const viewport = window.visualViewport;
+  function place() {
+    const box = trigger.getBoundingClientRect();
+    if (!box.width || !box.height) return closeAdventureSwitcher();
+    const bottom = trigger.closest('#workspace-bar')?.getBoundingClientRect().bottom || box.bottom;
+    const top = Math.max(bottom + 6, (viewport?.offsetTop || 0) + 8);
+    const limit = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+    root.style.top = top + 'px';
+    root.style.left = Math.max(8, Math.min(box.left, document.documentElement.clientWidth - root.offsetWidth - 8)) + 'px';
+    root.style.maxHeight = Math.max(0, limit - top - 8) + 'px';
+  }
+  place();
+  window.addEventListener('resize', place, { signal });
+  viewport?.addEventListener('resize', place, { signal });
+  viewport?.addEventListener('scroll', place, { signal });
+  trigger.closest('.sidebar-scroll')?.addEventListener('scroll', closeAdventureSwitcher, { signal });
+  for (const type of ['app:page-changed', 'app:session-releasing', 'app:modal-opened']) {
+    document.addEventListener(type, closeAdventureSwitcher, { signal });
+  }
+  const outside = e => {
+    if (!root.contains(e.target) && !trigger.contains(e.target)) closeAdventureSwitcher();
+  };
+  document.addEventListener('pointerdown', outside, { capture: true, signal });
+  document.addEventListener('focusin', outside, { signal });
+  archive?.querySelector('summary').addEventListener('click', () => {
+    // Attendre que le navigateur ait déplié les lignes sous le résumé.
+    requestAnimationFrame(() => {
+      if (archive.open && root.isConnected) archive.scrollIntoView({ block: 'nearest' });
+    });
+  });
   search?.addEventListener('input', () => {
     const term = adventureSearchKey(search.value);
+    if (selected) selected.hidden = !!term;
+    list.scrollTop = 0;
     buttons.forEach((button, i) => { button.hidden = !keys[i].includes(term); });
     if (archive) {
-      archive.hidden = !archive.querySelector('button:not([hidden])');
+      const count = archive.querySelectorAll('button:not([hidden])').length;
+      archiveLabel.textContent = `Archivées (${count})`;
+      archive.hidden = !count;
       archive.open = !!term || !rows.length;
     }
     root.querySelector('[role="status"]').hidden = buttons.some(button => !button.hidden);
   });
   root.addEventListener('keydown', event => {
-    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
-    if (event.target !== search && !buttons.includes(event.target)) return;
-    const visible = buttons.filter(button => !button.hidden && (!button.closest('details') || archive.open));
-    if (event.key === 'Enter' && event.target === search && visible.length === 1) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    // Les raccourcis de la page (ex. flèches et Entrée dans la console MJ)
+    // ne doivent pas déclencher une seconde action derrière le menu.
+    event.stopPropagation();
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
       event.preventDefault();
-      visible[0].click();
+      closeAdventureSwitcher();
+      trigger.focus({ preventScroll: true });
+      return;
     }
-    if (!visible.length || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    if (event.key === 'Enter' && event.target === search) {
+      const visible = buttons.filter(button => !button.hidden && (!button.closest('details') || archive.open));
+      if (visible.length === 1) {
+        event.preventDefault();
+        visible[0].click();
+      }
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
     event.preventDefault();
-    const i = visible.indexOf(event.target);
-    const next = event.key === 'ArrowDown' ? i + 1 : i - 1;
-    (i === 0 && next < 0 && search ? search : visible[next] || visible.at(next < 0 ? -1 : 0)).focus();
+    const items = [...root.querySelectorAll('input, button, summary')].filter(el => el.getClientRects().length);
+    const i = items.indexOf(event.target);
+    const next = event.key === 'ArrowDown' ? i + 1 : (i < 0 ? -1 : i - 1);
+    (items.at(next) || items[0])?.focus();
   });
+  const first = search || buttons[0] || root.querySelector('.av-all');
+  (event?.detail === 0 ? first : root).focus({ preventScroll: true });
 }
 
 export function showAppLoading(label = 'Chargement…') {
@@ -243,6 +315,10 @@ export function showAdventureLoadError(onRetry) {
 // ── Badge aventure dans le header ──────────────
 export function refreshAdventureBadge() {
   const canSwitchAdventure = (STATE.adventures?.length || 0) > 1;
+  for (const el of document.querySelectorAll('[data-action="openAdventureSwitcher"]')) {
+    if (canSwitchAdventure) el.setAttribute('aria-expanded', String(el === adventureMenu?.trigger));
+    else el.removeAttribute('aria-expanded');
+  }
 
   const switcher = document.getElementById('sidebar-adventure');
   if (switcher) {
@@ -252,7 +328,6 @@ export function refreshAdventureBadge() {
     const art = switcher.querySelector('.sidebar-adventure-art');
     if (art) art.innerHTML = name ? adventureEmblem(STATE.adventure) : '';
     switcher.title = name + (canSwitchAdventure ? ' — Changer d’aventure' : ' — Mes aventures');
-    switcher.onclick = canSwitchAdventure ? openAdventureSwitcher : () => navigate('aventures');
   }
 
   // Le nom reste accessible en haut de page, y compris en mode réduit et mobile.
@@ -261,13 +336,10 @@ export function refreshAdventureBadge() {
     if (STATE.adventure) {
       badge.textContent = STATE.adventure.nom || '';
       badge.style.display = "inline";
-      badge.disabled = !canSwitchAdventure;
-      badge.title = canSwitchAdventure ? "Changer d\x27aventure" : "Aventure active";
+      badge.title = canSwitchAdventure ? "Changer d’aventure" : "Mes aventures";
       badge.setAttribute("aria-label", badge.title + ' : ' + badge.textContent);
-      badge.onclick = canSwitchAdventure ? () => openAdventureSwitcher() : null;
     } else {
       badge.style.display = "none";
-      badge.onclick = null;
     }
   }
 }

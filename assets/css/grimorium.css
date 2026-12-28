@@ -31,7 +31,7 @@ body { font-family: var(--font-body); background-color: var(--surface-page); }
   min-width:0; flex:0 1 auto; background:none; padding:0; border:0; border-radius:0; color:var(--text-muted);
   font:400 13px var(--font-body); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; opacity:1;
 }
-#workspace-bar .adventure-badge:not(:disabled):hover { color:var(--action-text); text-decoration:underline; }
+#workspace-bar .adventure-badge:is(:hover, [aria-expanded="true"]) { color:var(--action-text); text-decoration:underline; }
 #workspace-bar .header-user { display:flex; align-items:center; gap:8px; flex:none; }
 #workspace-bar :is(.frame-icon,.frame-preview,.ntf-bell) {
   display:inline-flex; align-items:center; justify-content:center;
@@ -84,14 +84,14 @@ body { font-family: var(--font-body); background-color: var(--surface-page); }
 /* En lecture, le volet replié tient dans la marge du texte. Le bouton
    reste déplaçable et le compteur visible, même sur un petit écran. */
 @media (max-width:900px) {
-  body:has(.pp-roster-page,.npc-rd-page,.pf-page,.bs-page,.av-page) .chat-edge-tab {
+  body:has(.pp-roster-page,.npc-rd-page,.pf-page,.bs-page,.av-page,.cmj) .chat-edge-tab {
     width:24px;
     min-height:64px;
     padding:9px 0;
     gap:6px;
     border-radius:9px 0 0 9px;
   }
-  body:has(.pp-roster-page,.npc-rd-page,.pf-page,.bs-page,.av-page) .chat-edge-tab .chat-tab-avatars { display:none; }
+  body:has(.pp-roster-page,.npc-rd-page,.pf-page,.bs-page,.av-page,.cmj) .chat-edge-tab .chat-tab-avatars { display:none; }
   body:has(.pp-roster-page,.npc-rd-page,.pf-page,.bs-page,.av-page) .chat-tab-count { max-width:22px; padding-inline:2px; }
 }
 @media (max-height:540px) and (max-width:900px) {

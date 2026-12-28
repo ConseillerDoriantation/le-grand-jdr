@@ -2,11 +2,41 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  agendaMissionImage,
+  agendaMissionSummary,
   calendarDayDiff,
   mergeRecurringPreset,
   suggestionPresentation,
   weekDatesFrom,
 } from '../assets/js/features/agenda-utils.js';
+
+test('une seule lecture par illustration, même entre groupes et après mise à jour des séances', async () => {
+  const group = {missionId:'m1',missionTitle:'Abbaye',missionThumb:'vignette'};
+  const groups = [{...group,id:'g1'},{...group,id:'g2'},{missionId:'m2'}];
+  const reads = [];
+  const read = async (col,id) => {
+    reads.push([col,id]);
+    return {imageUrl:'/abbaye.webp',description:'Récit complet'};
+  };
+  const missions = agendaMissionSummary(groups);
+  const image = map => agendaMissionImage(map.get('m1'),'m1',read);
+  assert.equal(missions.size,2);
+  assert.equal(await agendaMissionImage(missions.get('m2'),'m2',read),null);
+  const updated = agendaMissionSummary([{...group,missionTitle:'Ruines'}],missions);
+  const first = image(updated);
+  const refreshed = agendaMissionSummary(groups,updated);
+  assert.equal(updated.get('m1').titre,'Ruines');
+  assert.deepEqual(await Promise.all([first,image(updated),image(refreshed)]),Array(3).fill({url:'/abbaye.webp',hidden:false}));
+  assert.deepEqual(reads,[['story','m1']]);
+  await image(agendaMissionSummary([{...group,missionThumb:'nouvelle'}],refreshed));
+  assert.equal(reads.length,2);
+});
+
+test('illustration masquée ou introuvable : conserver la visibilité et ne jamais renvoyer la vignette', async () => {
+  const get = doc => agendaMissionImage({thumb:'miniature'},'m1',async () => doc);
+  assert.deepEqual(await get({visibleJoueurs:false,imageUrl:'secret.jpg'}),{url:'secret.jpg',hidden:true});
+  assert.deepEqual(await get(null),{url:'',hidden:false});
+});
 
 test('les libellés relatifs comparent les jours et non les heures', () => {
   const today = new Date(2026, 8, 11, 0, 0, 0);

@@ -1,5 +1,12 @@
 /* ═══ MAIN APP ═══ */
 html, body { min-height:100%; }
+.recovery-list { font-size:var(--fs-sm); line-height:1.45; }
+.recovery-list p { margin:0 0 16px; color:var(--text-muted); }
+.recovery-row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:14px 0; border-top:1px solid var(--border); }
+.recovery-row > div { flex:1 1 190px; min-width:0; display:grid; overflow-wrap:anywhere; gap:2px; }
+.recovery-row strong { color:var(--text); font-size:var(--fs-base); }
+.recovery-row small { font-size:var(--fs-xs); color:var(--text-muted); }
+.recovery-row button { color:var(--action-text); }
 #app {
   display:none;
   min-height:100vh;
@@ -226,6 +233,9 @@ html, body { min-height:100%; }
   cursor: pointer;
 }
 #sidebar-adventure:hover { border-color: var(--text-dim); }
+#sidebar-adventure[aria-expanded="true"] { border-color: var(--action-text); background: var(--action-tint); }
+#sidebar-adventure[aria-expanded="true"] .nav-icon { transform: rotate(180deg); }
+#sidebar-adventure:not([aria-expanded]) .nav-icon { display: none; }
 .sidebar-adventure-art {
   display: grid;
   place-items: center;

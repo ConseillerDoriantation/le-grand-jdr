@@ -2,7 +2,7 @@
 // Firestore: world/character_rules
 import { _esc, plural } from './html.js';
 import { jsonClone as _clone } from './clone.js';
-import { loadAdminUi } from './admin-ui.js';
+import { mountAdminList, adminHeading, loadAdminUi } from './admin-ui.js';
 
 const DOC_ID = 'character_rules';
 
@@ -624,11 +624,12 @@ function _crMount() {
 
 function _renderRulesModal() {
   const preset = _baseRules === LEGACY_CHARACTER_RULES ? 'Règles historiques' : 'Préréglage D&D';
-  openModal('', `<div class="cr">${_CR_SPRITE}
-    <header class="cr-head"><div><h1>Règles de personnage</h1><small>Calculs propres à cette aventure</small></div><span class="cr-preset">${_esc(preset)}</span><span class="cr-sp"></span><button type="button" class="cr-x" data-cr-close aria-label="Fermer">${_crIcon('x')}</button></header>
+  openModal('Règles de personnage', `<div class="cr" data-mj-dialog>${_CR_SPRITE}
+    ${adminHeading('user', 'Règles de personnage', 'Formules et progression des personnages de cette aventure.', 'data-cr-close', `<span class="cr-preset">${_esc(preset)}</span>`)}
     <div class="cr-body"><nav class="cr-rail" id="cr-rail" aria-label="Formules"></nav><div class="cr-main" id="cr-main"></div></div>
     <footer class="cr-foot" id="cr-foot"></footer>
   </div>`);
+  mountAdminList('cr-rail', 'Choisir une formule', '[data-cr-key]');
   _crConfirm = null;
   setModalCloseGuard(_crCloseGuard);
   _crMount();

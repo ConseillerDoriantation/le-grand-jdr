@@ -4,7 +4,9 @@ import { STATE } from '../core/state.js';
 import { saveDoc, mutateInCol, loadCollection, subscribeDoc, batchSaveInCol } from '../data/firestore.js';
 import { _esc as esc, plural } from '../shared/html.js';
 import { lsJson } from '../shared/local-storage.js';
-import { prepChoice, prepScope, previousPrep, readPrep, rememberPrep, updatePrep } from '../shared/campaign-prep.js';
+import { chooseTablePrep, prepChoice, prepScope, previousPrep, readPrep, rememberPrep, updatePrep, prepFile, parsePrepFile } from '../shared/campaign-prep.js';
+import { confirmModal } from '../shared/modal.js';
+import { expectedParty } from '../shared/table-session.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { dashboardAvailability } from '../shared/global-qol.js';
 import { localDayKey } from '../shared/format.js';
@@ -15,9 +17,9 @@ import { characterInitial, characterPortraitContent } from '../shared/portraits.
 import { getRouteSub, setRouteSub } from '../shared/route.js';
 import { resolveMapImageUrl } from './vtt/vtt-map-library-utils.js';
 import {
-  ATTENDANCE, sessionRoute, sessionKey, campaignMembers, playerScope, attendanceList,
+  ATTENDANCE, sessionRoute, sessionKey, campaignMembers, playerScope, attendanceList, invitationNote,
   agendaAccounts, pendingRespondents, withReminder, publishedBrief, briefAudience, briefGroupMembers,
-  campaignCalendar, campaignChoices,
+  campaignCalendar, campaignChoices, preparationSelection, preparationRoute,
 } from '../shared/campaign-session.js';
 
 const symbols = {
@@ -63,8 +65,15 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
   let monthOffset = 0, calendarOpen = false;
   let compact = lsJson.get(prefix + 'compact', false) === true;
   function routeView(sub = '') {
+    const target = isAdmin && preparationSelection(sub);
+    if (target) {
+      selected = target;
+      return 'preparation';
+    }
     if (!sub.startsWith('reprise/')) return sub;
-    selected = 'g:' + sub.slice('reprise/'.length);
+    const [, id, mode] = sub.split('/');
+    selected = 'g:' + id;
+    editKey = isAdmin && mode === 'editer' ? 'draft:' + id : '';
     return 'reprise';
   }
   let view = routeView(getRouteSub('dashboard'));
@@ -109,7 +118,7 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
   function navigate(next) {
     editKey = '';
     view = previewUid ? (next === 'reprise' ? 'apercu/reprise' : 'apercu') : next;
-    setRouteSub('dashboard', view);
+    setRouteSub('dashboard', view === 'preparation' ? preparationRoute(c.session) : view);
     window.scrollTo({ top: 0, behavior: 'instant' });
     repaint();
   }
@@ -175,7 +184,20 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
       joined = projection.joined;
     }
     const available = self() ? groups : joined;
+    if (view === 'preparation' && self() && selected.includes('|') && !sessions.some(s => sessionKey(s) === selected)) {
+      // Un report ou une annulation ne doit jamais ouvrir le carnet d'un autre groupe.
+      c = null;
+      return `<div class="cp"><section class="cp-card cp-pad"><h2>Séance introuvable</h2>
+        <p>Cette séance n’est plus au programme. Sa préparation reste disponible à la date d’origine.</p>
+        ${nav('agenda', 'Voir les séances', 'cp-btn cp-primary', 'seances')}</section></div>`;
+    }
     const chosenGroup = available.find(g => 'g:' + g.id === selected);
+    if (view === 'reprise' && selected.startsWith('g:') && !chosenGroup) {
+      c = null;
+      return `<div class="cp"><section class="cp-card cp-pad"><h2>Groupe indisponible</h2>
+        <p>Ce groupe n’est plus actif. Les autres points de reprise restent inchangés.</p>
+        ${nav('dashboard', 'Revenir à l’accueil', 'cp-btn cp-primary')}</section></div>`;
+    }
     const session = sessions.find(s => chosenGroup ? s.questId === chosenGroup.id : sessionKey(s) === selected)
       || (!chosenGroup && sessions[0]) || null;
     const group = (session ? available.find(g => g.id === session.questId) : chosenGroup || available[0]) || null;
@@ -197,7 +219,7 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
     c = {
       choices: campaignChoices(available, sessions),
       key, draftKey, choice, prep: self() ? readPrep(prefix, key) : null,
-      group, session, party, people, players, currentPerson, own, available, members,
+      group, session, party, people, players, currentPerson, own, available, members, characters:chars,
       accounts, recipients, audience: self() ? briefAudience(visible, recipients, members) : null,
       ready: docs != null, visible, draft: draft || visible || {}, sessions, wall, bastionName, pending: pendingRespondents(people, user.uid),
       title: group?.missionTitle || (session ? 'Séance de l’aventure' : adventure.nom || 'Nouvelle aventure'),
@@ -252,7 +274,13 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
     editKey = '';
     if (!previewUid) lastSelection = { scope: prefix, value };
     if (c.panel) navigate('');
-    else repaint();
+    else {
+      if (self() && view === 'preparation') {
+        const choice = c.choices.find(item => item.value === value);
+        setRouteSub('dashboard', preparationRoute(choice.session));
+      }
+      repaint();
+    }
   }
 
   function calendar() {
@@ -314,7 +342,7 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
         <h2>${esc(c.title)}</h2>
         <div class="cp-meta">
           ${previewUid ? `<span>${agenda}</span>` : nav('agenda', agenda, '', session ? sessionRoute(session) : self() ? 'planning' : 'mes-dispos')}
-          ${self() && planned && people.length && c.ready ? button('prepare', icon('check') + `${count} sur ${people.length} ${count > 1 ? 'confirmés' : 'confirmé'}`) : ''}
+          ${self() && planned && people.length && c.ready ? button('prepare', icon('check') + `${count} ${count > 1 ? 'confirmés' : 'confirmé'} sur ${plural(people.length, 'invité')}`) : ''}
           ${where ? `<span>${icon('map')}${esc(where)}</span>` : ''}
         </div>
         ${previewUid ? '' : `<div class="cp-actions">
@@ -429,8 +457,8 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
     const person = c.people.find(p => p.aliases.includes(uid));
     const owner = person?.name || c.members.get(uid)?.name || char.ownerPseudo || char.joueur || char.playerName || '';
     const live = self() && liveUids().has(uid);
-    const reply = self() && c.ready && c.session && person ? person.answer || 'pending' : '';
-    const state = reply ? ATTENDANCE[reply] || 'Réponse en attente' : '';
+    const reply = self() && c.ready && c.session && uid ? (person ? person.answer || 'pending' : 'outside') : '';
+    const state = reply === 'outside' ? 'Non invité' : reply ? ATTENDANCE[reply] || 'Réponse en attente' : '';
     const vitals = char.id ? `<span class="cp-vitals">${gauge('PV', pv, pvMax, pvPct)}${gauge('PM', pm, pmMax, pmPct)}</span>` : '';
     const detail = [char.classe, char.niveau ? 'Niv. ' + char.niveau : ''].filter(Boolean).join(' · ');
     const title = [name, detail, owner, state, live && 'En ligne'].filter(Boolean).join(' · ');
@@ -441,7 +469,7 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
         ${char.id ? `<span class="cp-ca" title="Classe d’armure">${icon('shield', 15)}${esc(calcCA(char) ?? 10)}</span>` : ''}
         <span class="cp-id"><b>${esc(name)}</b><small>${esc(detail)}</small></span>
       <span class="cp-account${live ? ' is-online' : ''}"><b>${esc(owner || 'Sans joueur')}</b>
-        ${reply ? `<small data-reply="${reply}">${icon(reply === 'ok' ? 'check' : reply === 'no' ? 'close' : 'clock', 14)}${reply === 'pending' ? 'En attente' : state}</small>` : ''}
+        ${reply ? `<small data-reply="${reply}">${reply === 'outside' ? '' : icon(reply === 'ok' ? 'check' : reply === 'no' ? 'close' : 'clock', 14)}${reply === 'pending' ? 'En attente' : state}</small>` : ''}
       </span>${vitals}</span>`;
     return previewUid || !char.id ? `<article class="cp-member" title="${esc(title)}">${display}</article>`
       : `<button type="button" class="cp-member" data-action="_dashQuickChar" data-id="${esc(char.id)}" title="${esc(title)}">${display}</button>`;
@@ -501,21 +529,34 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
   function preparation() {
     const { session, people, pending, scene, prep } = c;
     const present = people.filter(p => p.answer === 'ok').length;
+    const crew = expectedParty(c.group, session, people, c.characters, c.accounts);
+    const note = session && invitationNote(c.group?.participants?.map(p => ({
+      ...p, uid:p?.uid || c.characters.find(char => char.id === (p?.charId || p?.characterId))?.uid,
+    })), people, (a,b) => c.accounts.owner(a) === c.accounts.owner(b));
     const prior = previousPrep(prefix, c.group, session, c.sessions);
     return `<div class="cp-grid cp-detail"><div class="cp-card cp-pad">
       ${isFeatureEnabled('vtt') ? `<div class="cp-label"><h3>Scène de départ</h3>${tableLink('Ouvrir la table')}</div>
-        ${scene ? `<div class="cp-shot">${failedArt.has(scene.image) ? icon('map') : image(scene.image)}<b>${esc(scene.name)}</b></div>` : ''}
+        ${scene ? `<div class="cp-shot">${!scene.image || failedArt.has(scene.image) ? icon('map') : image(scene.image)}<b>${esc(scene.name)}</b></div>` : ''}
         ${scenes ? scenePicker() : button('scenes', loadingScenes ? 'Chargement…' : (scene ? 'Changer de scène' : 'Choisir une scène'), 'cp-btn', loadingScenes ? 'disabled' : '')}
         <p>L’ouverture de cette scène ne déplace pas les joueurs.</p>` : ''}
       <label class="cp-field">Note privée du MJ<textarea data-cp-input="note" rows="6" maxlength="4000" placeholder="Rappels, secrets, pistes à explorer…">${esc(prep.note)}</textarea></label>
-      <small>${icon('lock')} La note, la scène et la liste sont conservées sur cet appareil, pour cette séance.</small>
+      <small>${icon('lock')} Note, scène et tâches restent sur cet appareil. Pour changer d’appareil, transfère le fichier privé.</small>
+      <div class="cp-transfer">
+        ${button('exportPrep', 'Exporter la préparation', 'cp-link')}
+        ${button('importPrep', 'Importer', 'cp-link')}
+        <input hidden type="file" accept=".json,application/json" data-cp-file aria-label="Importer une préparation">
+      </div>
       ${prior ? `<div class="cp-copy-prep cp-label"><span>${prior.when ? 'Préparation du ' + esc(prior.when) : 'Préparation du groupe sans date'}</span>
         ${button('copyPrep', 'Copier pour cette séance', 'cp-btn', `data-source="${esc(prior.key)}" title="Copier la note, les tâches et la scène sans toucher à l’original"`)}</div>` : ''}
     </div><div class="cp-stack">${checklist(true)}
       ${isFeatureEnabled('agenda') ? `<section class="cp-card cp-pad cp-presence"><div class="cp-label">
         <h3>Présences${session && c.ready ? ` · ${present}/${people.length}` : ''}</h3>${nav('agenda', 'Agenda' + icon('next'), 'cp-link', session ? sessionRoute(session) : 'planning')}</div>
         <p>${esc(c.date || 'Planifie une séance pour demander les présences.')}</p>
-        ${session && c.ready ? people.map(p => `<div class="cp-response"><b>${esc(p.name)}</b><span>${ATTENDANCE[p.answer] || 'Sans réponse'}</span></div>`).join('') : ''}
+        ${note ? `<p>${esc(note)}</p>` : ''}
+        ${session && c.ready ? people.map(p => {
+          const names = crew.filter(r => r.uid === p.uid).map(r => r.reason || r.name);
+          return `<div class="cp-response"><b>${esc(p.name)}<small>${esc(names.join(', '))}</small></b><span data-reply="${p.answer}">${ATTENDANCE[p.answer] || 'Sans réponse'}</span></div>`;
+        }).join('') : ''}
         ${session && c.ready && pending.length ? button('remind', `Relancer · ${plural(pending.length, 'sans réponse', 'sans réponse')}`, 'cp-btn', saving ? 'disabled' : '') : ''}
       </section>` : ''}${resumeCard()}</div></div>`;
   }
@@ -685,6 +726,7 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
   }, { capture: true, signal });
 
   root.addEventListener('click', event => {
+    if (self() && active() && c && event.target.closest('[data-navigate="vtt"]')) chooseTablePrep(prefix, c.choice);
     const btn = event.target.closest('[data-cp]');
     if (!btn || !active()) return;
     const action = btn.dataset.cp;
@@ -735,6 +777,17 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
       return repaint();
     }
     if (action === 'prepare' && self()) return navigate('preparation');
+    if (action === 'exportPrep' && self() && c && view === 'preparation') {
+      const file = prepFile(adventure.id, c.key, c.prep);
+      const url = URL.createObjectURL(new Blob([file], {type:'application/json'}));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'preparation-' + c.key.slice(5).replace(/[^a-z0-9_-]+/gi, '-') + '.json';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      return;
+    }
+    if (action === 'importPrep' && self() && c && view === 'preparation') return root.querySelector('[data-cp-file]')?.click();
     if (action === 'copyPrep' && self() && view === 'preparation') {
       if (changePrep({ type:'copy', source:btn.dataset.source })) {
         showNotif('Préparation copiée. L’original reste disponible.', 'success');
@@ -752,8 +805,37 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
     return commit(action, btn);
   }, { signal });
 
+  async function importPrep(input) {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || !active() || !self() || !c || view !== 'preparation') return;
+    const { key, choice } = c;
+    const before = JSON.stringify(c.prep);
+    const here = () => active() && self() && c?.key === key && view === 'preparation';
+    if (file.size > 1024 * 1024) return showNotif('Fichier de préparation trop volumineux.', 'error');
+    let prep;
+    try { prep = parsePrepFile(await file.text(), adventure.id, key); }
+    catch (error) {
+      if (here()) showNotif(error instanceof SyntaxError ? 'Fichier de préparation illisible.' : error.message, 'error');
+      return;
+    }
+    if (!here()) return;
+    if (before === JSON.stringify(prep)) return showNotif('Cette préparation est déjà à jour.', 'info');
+    const detail = [choice.name, choice.when, plural(prep.tasks.length, 'tâche'), prep.scene?.name].filter(Boolean).join(' · ');
+    if (!await confirmModal(esc(detail) + '<br>Remplacer la note, les tâches et le choix de scène sur cet appareil ?', {
+      title:'Importer la préparation', confirmLabel:'Importer', danger:false, compact:true,
+    }) || !here()) return;
+    if (changePrep({ type:'import', prep, before })) {
+      const field = root.querySelector('[data-cp-input="note"]');
+      if (field) field.value = prep.note;
+      showNotif('Préparation importée sur cet appareil.', 'success');
+    }
+    repaint();
+  }
+
   root.addEventListener('change', event => {
     const { dataset, value } = event.target;
+    if (event.target.matches('[data-cp-file]')) return importPrep(event.target);
     if (dataset.cpSelect === 'player' && previewUid) {
       previewUid = value;
       selected = '';

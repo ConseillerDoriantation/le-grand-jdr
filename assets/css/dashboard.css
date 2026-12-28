@@ -348,6 +348,7 @@
 .cp .cp-field { display: grid; gap: .55em; font-weight: 650; color: var(--text); margin-top: .5em; }
 .cp .cp-field textarea { font-weight: 400; resize: vertical; width: 100%; line-height: 1.65; }
 .cp .cp-copy-prep { margin-top:1em; padding-top:.9em; border-top:1px solid var(--rule); font-size:.94em; color:var(--text-soft); }
+.cp .cp-transfer { display:flex; flex-wrap:wrap; gap:.3em 1.2em; margin-top:.75em; }
 .cp .cp-shot { display: flex; align-items: flex-end; isolation: isolate; position: relative; overflow: hidden; min-height: clamp(164px, 20cqi, 360px); padding: 1.2em; border-radius: 10px; background: var(--surface-sunken); color: #fff; }
 .cp .cp-shot::before { background: linear-gradient(0deg, #0b182c, transparent); }
 .cp .cp-reading p { white-space: pre-wrap; line-height: 1.7; max-width: 80ch; overflow-wrap:anywhere; }
@@ -362,6 +363,12 @@
 .cp-answers button { text-align: center; padding: .68em .15em; border-radius: 8px; font-size: .88em; font-weight: 600; }
 .cp-answers button[aria-pressed=true] { background: var(--action); color: var(--on-action); opacity: 1; }
 .cp-response span { font-size: .92em; color: var(--text-soft); }
+.cp-response b { min-width:0; overflow-wrap:anywhere; }
+.cp .cp-response b small { display:block; margin-top:.15em; font-size:var(--fs-xs); font-weight:450; color:var(--text-muted); }
+.cp-response span[data-reply] { flex:none; }
+.cp-response span[data-reply=ok] { color:var(--action-text); }
+.cp-response span[data-reply=no] { color:var(--crimson-tx); }
+.cp-response span[data-reply=maybe] { color:var(--brass); }
 /* La vue compacte conserve les mêmes données et l'ordre des personnages. */
 .cp .cp-calendar-toggle { display:none; }
 .cp-party.is-list { grid-template-columns:minmax(0,1fr); gap:0; border-radius:15px; border:1px solid var(--rule); overflow:clip; }

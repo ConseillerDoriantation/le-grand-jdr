@@ -1,5 +1,6 @@
 // Éditeur MJ de la bibliothèque d’états : brouillon local, aperçu vivant et
 // écriture unique dans world/conditions au clic sur Enregistrer.
+import { mountAdminList, adminHeading } from '../../shared/admin-ui.js';
 import { STATE } from '../../core/state.js';
 import { saveDoc } from '../../data/firestore.js';
 import { showNotif } from '../../shared/notifications.js';
@@ -437,7 +438,10 @@ export async function _vttConditionConfig() {
   await _loadConditionsOverrides().catch(() => {});
   const saved = cloneConditionAdminList(CONDITION_LIBRARY);
   _state = { saved, draft: cloneConditionAdminList(saved), selectedId: saved[0]?.id || '', history: [], query: '', filter: 'all', effectMenu: false, deleteId: '', askClose: false, saving: false, softTag: '', toast: null, toastTimer: null };
-  openModal('États et conditions', `<div class="vtt-cc-shell" id="vtt-condition-admin"><div class="vtt-cc-main"><aside class="vtt-cc-sidebar"><div class="vtt-cc-tools" data-cc-tools></div><div class="vtt-cc-list" data-cc-list tabindex="0" aria-label="États"></div></aside><section class="vtt-cc-detail" data-cc-detail aria-label="Réglages de l’état"></section></div><footer class="vtt-cc-footer" data-cc-footer></footer><div class="vtt-cc-toast" data-cc-toast role="status" aria-live="polite"></div></div>`, { subtitle: 'Réglages par défaut à chaque application. Ajustables au cas par cas depuis l’inspecteur du token.' });
+  openModal('États et conditions', `<div class="vtt-cc-shell" data-mj-dialog id="vtt-condition-admin">
+    ${adminHeading('flame', 'États et conditions', 'Effets par défaut, ajustables ensuite sur chaque jeton.')}
+    <div class="vtt-cc-main"><aside class="vtt-cc-sidebar" id="cc-list"><div class="vtt-cc-tools" data-cc-tools></div><div class="vtt-cc-list" data-cc-list tabindex="0" aria-label="États"></div></aside><section class="vtt-cc-detail" data-cc-detail aria-label="Réglages de l’état"></section></div><footer class="vtt-cc-footer" data-cc-footer></footer><div class="vtt-cc-toast" data-cc-toast role="status" aria-live="polite"></div></div>`);
+  mountAdminList('cc-list', 'Choisir un état', '[data-condition-id], [data-vtt-args="new"]');
   setModalCloseGuard(_guardClose);
   document.addEventListener('keydown', _onKeydown);
   document.addEventListener('pointerdown', _onPointerDown);

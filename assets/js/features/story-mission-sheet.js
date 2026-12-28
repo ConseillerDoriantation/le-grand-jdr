@@ -402,7 +402,7 @@ function sessionsHtml(item) {
 }
 function dangerHtml(item) {
   if (!STATE.isAdmin || MM.draft) return '';
-  if (MM.confirm === 'mission') return `<section class="mm-side-card mm-delete-confirm"><b>Supprimer cette mission ?</b><small>Les groupes liés ne seront pas supprimés automatiquement.</small><div><button type="button" class="mm-btn small" data-mm-action="confirm-cancel">Annuler</button><button type="button" class="mm-btn small danger" data-mm-action="mission-delete-confirm">Supprimer</button></div></section>`;
+  if (MM.confirm === 'mission') return `<section class="mm-side-card mm-delete-confirm"><b>Supprimer cette mission ?</b><small>Les groupes liés sont conservés. Mission récupérable 7 jours dans la corbeille de ce navigateur.</small><div><button type="button" class="mm-btn small" data-mm-action="confirm-cancel">Annuler</button><button type="button" class="mm-btn small danger" data-mm-action="mission-delete-confirm">Supprimer</button></div></section>`;
   return `<div class="mm-danger"><button type="button" data-mm-action="mission-delete">${icon('trash', 13)} Supprimer la mission</button></div>`;
 }
 function sheetHtml(item) {
@@ -632,7 +632,10 @@ Object.assign(handlers, {
   'mission-delete-confirm': async () => {
     if (!STATE.isAdmin || MM.draft) return;
     const item = current();
-    await deleteFromCol('story',item.id);
+    if (MM.pending || MM.failed.size || MM.edits.size) return showNotif('Termine les modifications avant de supprimer la mission.','info');
+    const { trashRecord } = await import('../shared/recovery.js');
+    if (item !== current()) return;
+    await trashRecord('story',item.id);
     if (item !== current()) return;
     clearModalCloseGuard(); closeModalDirect(); showNotif('Mission supprimée.','success'); MM.onDeleted?.();
   },

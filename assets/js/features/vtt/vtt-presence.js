@@ -11,6 +11,8 @@ import { subscribeCollection } from '../../data/firestore.js';
 import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
 import { STATE } from '../../core/state.js';
 import { VS } from './vtt-state.js';
+import { refreshTableSessionBadge, selectedTableSession, tableSessionOptions } from './vtt-session-context.js';
+import { chooseTablePrep, prepScope } from '../../shared/campaign-prep.js';
 import { _esc } from '../../shared/html.js';
 import { bandPanel, closeBandPanel, showBandPanel } from './vtt-band-panel.js';
 import { showNotif } from '../../shared/notifications.js';
@@ -22,6 +24,7 @@ import { _sesRef, _statusRef, _presenceRef } from './vtt-refs.js';   // refs Fir
 import { _renderTraySoon } from './vtt-tray.js';
 import { _renderMiniSheet, _msCanView, _msAvailableCharacters } from './vtt-mini-fiche.js';
 import { _renderShortRest, _checkShortRestAutoApply } from './vtt-rest.js';
+import { _vttToggleCombat } from './vtt-combat-turns.js';
 
 // ── État local (intervalIds + listeners) ────────────────────────────
 let _presUnsub = null;   // observer du listener session-live partagé
@@ -62,45 +65,149 @@ function _resetPresence() {
   if (_presRefresh)      { clearInterval(_presRefresh);    _presRefresh   = null; }
 }
 
-// MJ : retire un joueur de la présence du VTT en supprimant sa présence app-wide.
-// Effet : il disparaît de la colonne pour tout le monde, et son doc cesse d'être
-// relu à chaque ouverture du VTT (utile pour les entrées fantômes). Un joueur
-// encore actif se ré-annonce à son prochain heartbeat (≤15 min) — c'est voulu.
-// MJ : déclare / termine une session de jeu en cours (vtt/session.live).
-// Les joueurs qui ouvrent le VTT voient alors un message dans le sas d'entrée.
-function _renderSessionBtn() {
+// Un lancement de combat n'est pas un démarrage de séance. Attendre le
+// premier état de cette table avant de proposer l'une ou l'autre action.
+function _renderSessionBtn(ready = false) {
   const btn = document.getElementById('vtt-session-btn');
   if (!btn) return;
+  if (ready) btn.dataset.ready = 'true';
+  if (!btn.dataset.ready) return;
   const live = !!VS.session?.live;
+  const fighting = !!VS.session?.combat?.active;
+  const badgeKey = JSON.stringify([live,VS.session?.statsSessionKey,VS.session?.sessionContext]);
+  if (btn.dataset.badgeKey !== badgeKey) {
+    btn.dataset.badgeKey = badgeKey;
+    refreshTableSessionBadge();
+  }
+  const prompt = bandPanel('start');
+  const closePrompt = prompt && (live || _sessionUpdating || prompt.dataset.fighting !== String(fighting));
+  if (closePrompt) closeBandPanel();
+  const combat = document.getElementById('vtt-combat-btn');
+  combat.disabled = _sessionUpdating || fighting;
+  combat.title = live ? 'Lancer le combat dans la séance en cours' : 'Lancer un combat avec ou sans séance';
+  if (live) {
+    combat.removeAttribute('aria-expanded');
+    combat.removeAttribute('aria-haspopup');
+    combat.removeAttribute('aria-controls');
+  } else {
+    combat.setAttribute('aria-haspopup', 'dialog');
+    combat.setAttribute('aria-controls', 'vtt-band-panel');
+    combat.setAttribute('aria-expanded', String(!closePrompt && prompt?.dataset.combat === 'true'));
+  }
   btn.classList.toggle('is-live', live);
   btn.classList.toggle('is-pending', _sessionUpdating);
   btn.disabled = _sessionUpdating;
   btn.setAttribute('aria-busy', String(_sessionUpdating));
-  btn.innerHTML = _sessionUpdating
-    ? '<span class="vtt-session-spinner" aria-hidden="true"></span>Mise à jour…'
-    : live
-      ? '<i aria-hidden="true"></i>Session en direct'
-      : '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5v14l12-7z"/></svg>Démarrer<span> la session</span>';
-  btn.setAttribute('aria-label', live ? 'Terminer la session en cours' : 'Démarrer la session et prévenir les joueurs');
-  btn.title = live
-    ? 'Session en direct — cliquer pour la terminer'
-    : 'Démarrer la session (prévient les joueurs qui rejoignent)';
+  const label = _sessionUpdating ? 'En cours…' : live ? 'Séance active' : 'Hors séance';
+  const text = btn.querySelector('span');
+  if (text.textContent !== label) text.textContent = label;
+  btn.title = live ? 'Séance active · Terminer la séance' : 'Hors séance · Démarrer une séance';
+  btn.setAttribute('aria-label', _sessionUpdating ? 'Mise à jour de la séance' : btn.title);
 }
-async function _vttToggleSessionLive() {
+function _vttSessionMenu() {
+  if (VS.session?.live) return _changeSession(false);
+  _openStartPanel(false);
+}
+
+function _vttStartCombat() {
+  if (!STATE.isAdmin || _sessionUpdating || VS.session?.combat?.active) return;
+  if (VS.session?.live) return _vttToggleCombat();
+  _openStartPanel(true);
+}
+
+function _openStartPanel(combat) {
+  const anchor = document.getElementById(combat ? 'vtt-combat-btn' : 'vtt-session-btn');
+  if (!STATE.isAdmin || !anchor || anchor.disabled || _sessionUpdating || VS.session?.live) return;
+  const adventureId = STATE.adventure?.id, uid = STATE.user?.uid;
+  const fighting = !!VS.session?.combat?.active;
+  const sessionKey = VS.session?.statsSessionKey;
+  const options = tableSessionOptions();
+  const groups = options.filter(c => c.group?.missionId);
+  let planned = selectedTableSession(options);
+  const option = c => {
+    const label = [c.name, c.when || c.group.missionTitle].filter(Boolean).join(' · ');
+    return `<option value="${_esc(c.key)}" ${c.key === planned?.key ? 'selected' : ''}>${_esc(label)}</option>`;
+  };
+  const panel = showBandPanel('start', anchor, combat ? 'Lancer le combat' : 'Démarrer une séance', `
+    ${combat ? `<p>Aucune séance en cours. Où compter les jets ?</p>
+      <button type="button" class="vtt-launch-option" data-start="combat">
+        <b>Combat seul</b><span>Les jets restent dans « Hors séance » pour la journée.</span>
+      </button>` : ''}
+    <div class="vtt-launch-info">
+      ${groups.length ? `<label>Groupe de la séance
+        <select><option value="prep:general">Séance libre · Sans groupe</option>${groups.map(option).join('')}</select>
+      </label><p data-schedule></p>` : '<strong>Séance libre · Sans groupe</strong>'}
+    </div>
+    <button type="button" class="vtt-launch-option" data-start="session">
+      <b>${combat ? 'Séance + combat' : 'Démarrer la séance'}</b>
+      <span>Les prochains jets compteront pour cette séance.${fighting ? ' Le combat continue sans réinitialiser le tour.' : ' Les joueurs verront le direct.'}</span>
+    </button>`);
+  if (!panel) return;
+  panel.dataset.combat = String(combat);
+  panel.dataset.fighting = String(fighting);
+  const valid = () => STATE.isAdmin && STATE.adventure?.id === adventureId && STATE.user?.uid === uid
+    && anchor.isConnected && !VS.session?.live && !_sessionUpdating && VS.session?.statsSessionKey === sessionKey
+    && !!VS.session?.combat?.active === fighting;
+  const select = panel.querySelector('select');
+  if (select) {
+    const showChoice = () => {
+      select.title = select.selectedOptions[0].textContent;
+      panel.querySelector('[data-schedule]').textContent = planned?.when && planned.group?.missionTitle || '';
+    };
+    showChoice();
+    select.onchange = () => {
+      if (!valid()) return closeBandPanel();
+      // Ce choix reste provisoire : fermer ou lancer « Combat seul » ne
+      // change pas le groupe choisi dans le carnet de préparation.
+      planned = selectedTableSession(options, select.value);
+      showChoice();
+    };
+  }
+  panel.querySelectorAll('[data-start]').forEach(button => button.onclick = async () => {
+    if (!panel.isConnected) return;
+    closeBandPanel(true);
+    if (!valid()) return;
+    const start = firstRound => {
+      if (!valid()) return false;
+      const current = selectedTableSession(undefined, select?.value)?.link, link = planned?.link;
+      if (current?.groupId !== link?.groupId || current?.missionId !== link?.missionId || current?.agendaKey !== link?.agendaKey) {
+        showNotif('Le groupe prévu a changé. Vérifie la séance avant de démarrer.', 'info');
+        return false;
+      }
+      return _changeSession(true, firstRound, current);
+    };
+    try {
+      if (combat) await _vttToggleCombat(button.dataset.start === 'session' ? start : undefined);
+      else await start();
+    } catch (error) {
+      console.warn('[vtt] démarrage', error);
+      if (anchor.isConnected) showNotif('Démarrage impossible. Vérifie l’état de la table.', 'error');
+    }
+  });
+}
+
+async function _changeSession(live, firstRound = null, group = null) {
   if (!STATE.isAdmin || _sessionUpdating) return;
   const wasLive = !!VS.session?.live;
+  if (live === wasLive || (firstRound && VS.session?.combat?.active)) return;
+  const adventureId = STATE.adventure?.id;
+  const priorKey = VS.session?.statsSessionKey;
   if (wasLive && !await confirmModal(
-    'Les joueurs ne verront plus la session comme étant en direct. La table et ses données resteront intactes.',
-    { title: 'Terminer la session ?', confirmLabel: 'Terminer', cancelLabel: 'Continuer à jouer', icon: '⏹️' },
+    VS.session?.combat?.active
+      ? 'Le combat continuera, mais les prochains jets seront classés hors séance. Tu pourras relire le bilan avant de le partager.'
+      : 'Le direct s’arrête. La table reste intacte et tu pourras relire le bilan avant de le partager.',
+    { title: 'Terminer la séance ?', confirmLabel: 'Terminer la séance', cancelLabel: 'Continuer à jouer' },
   )) return;
-  const live = !wasLive;
+  if (!STATE.isAdmin || STATE.adventure?.id !== adventureId || wasLive !== !!VS.session?.live
+    || priorKey !== VS.session?.statsSessionKey || _sessionUpdating) return;
+  const sessionContext = live ? group : VS.session?.sessionContext || null;
   const startedAt = live ? Date.now() : null;
   const techniqueSessionKey = live ? startedAt : (VS.session?.techniqueSessionKey || null);
   const statsSessionDate = live ? statsDateKey(new Date(startedAt)) : (VS.session?.statsSessionDate || '');
   const statsSessionKey = live ? makeStatsSessionKey(statsSessionDate, startedAt) : (VS.session?.statsSessionKey || '');
   const previous = { ...VS.session };
   _sessionUpdating = true;
-  VS.session = { ...VS.session, live, ...(live ? { techniqueSessionKey, statsSessionKey, statsSessionDate } : {}) };
+  VS.session = { ...VS.session, live, ...(live ? { techniqueSessionKey, statsSessionKey, statsSessionDate, sessionContext } : {}) };
   setActiveStatsSession(live ? { key: statsSessionKey, date: statsSessionDate } : null);
   _renderSessionBtn();
   try {
@@ -110,28 +217,50 @@ async function _vttToggleSessionLive() {
     if (live) {
       batch.set(_sesRef(), {
         live: true,
+        ...(firstRound ? { combat:firstRound } : {}),
         liveSince: serverTimestamp(),
         techniqueSessionKey,
         statsSessionKey,
         statsSessionDate,
+        sessionContext,
       }, { merge: true });
       batch.set(_statusRef(), { live: true, liveSince: serverTimestamp() }, { merge: true });
       await batch.commit();
       // Le descriptif améliore les libellés de la page Stats. Les compteurs et
       // les logs portent déjà la clé, donc un échec isolé reste récupérable.
-      await registerStatsSession({ key: statsSessionKey, date: statsSessionDate, startedAt });
+      if (STATE.adventure?.id !== adventureId) return;
+      const saved = await registerStatsSession({ key: statsSessionKey, date: statsSessionDate, startedAt, context:sessionContext })
+        .catch(error => {
+          console.warn('[vtt] descriptif de séance', error);
+          return false;
+        });
+      if (STATE.adventure?.id !== adventureId) return;
+      if (!saved) showNotif('Séance démarrée, mais le rattachement aux statistiques a échoué. Vérifie le journal des séances.', 'warning');
     } else {
       batch.set(_sesRef(), { live: false }, { merge: true });
       batch.set(_statusRef(), { live: false }, { merge: true });
       await batch.commit();
     }
-    showNotif(live ? '🔴 Session déclarée en cours.' : '⏹ Session terminée.', 'success');
+    if (STATE.adventure?.id !== adventureId) return;
+    if (!firstRound) showNotif(live ? 'Séance démarrée · ' + (sessionContext?.group || 'Sans groupe') : 'Séance terminée.', 'success');
+    if (!live) {
+      chooseTablePrep(prepScope(adventureId, STATE.user?.uid), null);
+      refreshTableSessionBadge();
+      void import('./vtt-session-review.js')
+        .then(m => m.showSessionReview(adventureId, statsSessionKey, sessionContext))
+        .catch(error => {
+          console.warn('[bilan] ouverture', error);
+          if (STATE.adventure?.id === adventureId) showNotif('Séance terminée. Bilan indisponible.', 'warning');
+        });
+    }
+    return true;
   } catch {
+    if (STATE.adventure?.id !== adventureId) return;
     VS.session = previous;
     setActiveStatsSession(previous.live && previous.statsSessionKey
       ? { key: previous.statsSessionKey, date: previous.statsSessionDate }
       : null);
-    showNotif('Erreur d\'enregistrement de la session.', 'error');
+    showNotif(firstRound ? 'Impossible de lancer la séance et le combat.' : 'Impossible d’enregistrer la séance.', 'error');
   } finally {
     _sessionUpdating = false;
     _renderSessionBtn();
@@ -219,7 +348,8 @@ export {
   _startPresence,
   _resetPresence,
   _renderSessionBtn,
-  _vttToggleSessionLive,
+  _vttSessionMenu,
+  _vttStartCombat,
   _vttKickPresence,
   _renderPresenceCol,
 };

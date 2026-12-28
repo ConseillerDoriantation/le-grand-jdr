@@ -4,7 +4,7 @@
 import { isTypingTarget } from './typing-target.js';
 import { _esc, foldText, plural } from './html.js';
 import { jsonClone as _clone } from './clone.js';
-import { loadAdminUi } from './admin-ui.js';
+import { mountAdminList, adminHeading, loadAdminUi } from './admin-ui.js';
 
 const DOC_ID = 'armor_sets';
 
@@ -860,11 +860,12 @@ function _atMount() {
 }
 
 function _renderAdmin() {
-  openModal('', `<div class="at">${_AT_SPRITE}
-    <header class="at-head"><div><h1>Types d'armure & sets</h1><small>La boutique et la fiche personnage suivent cette configuration</small></div><span class="at-sp"></span><button type="button" class="at-x" data-at-close aria-label="Fermer">${_atIc('x')}</button></header>
-    <div class="at-body"><nav class="at-list" id="at-list"></nav><div class="at-main" id="at-main"></div><aside class="at-simw" id="at-sim"></aside></div>
+  openModal('Types d’armure', `<div class="at" data-mj-dialog>${_AT_SPRITE}
+    ${adminHeading('shield', 'Types d’armure', 'Pièces, paliers et bonus des ensembles équipés.', 'data-at-close')}
+    <div class="at-body"><nav class="at-list" id="at-list"></nav><div class="mj-editor-area"><div class="at-main" id="at-main"></div><aside class="at-simw" id="at-sim"></aside></div></div>
     <footer class="at-foot" id="at-foot"></footer>
   </div>`);
+  mountAdminList('at-list', 'Choisir un type d’armure', '[data-at-sel], [data-at-add]');
   _atAsk = null; _atMenuTi = null; _atColOpen = false;
   setModalCloseGuard(_atCloseGuard);
   _atMount();

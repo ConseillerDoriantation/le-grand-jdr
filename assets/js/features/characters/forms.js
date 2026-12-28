@@ -351,29 +351,40 @@ async function _commitDeckSorts(c, next, rollback) {
 
 export async function deleteSort(idx) {
   const c=_getCurrentSpellChar(); if(!c) return;
-  const nom = (c.deck_sorts||[])[idx]?.nom || 'ce sort';
-  if (!await confirmModal(`Supprimer <b>${_esc(nom)}</b> ?`, {
+  const removed = c.deck_sorts?.[idx];
+  if (!removed) return;
+  const nom = removed.nom || 'ce sort';
+  const adv = STATE.adventure?.id;
+  if (!await confirmModal(`Supprimer <b>${_esc(nom)}</b> du grimoire${removed.actif ? ' et du deck actif' : ''} ? Récupérable 7 jours dans la corbeille de ce navigateur.`, {
     title: 'Confirmation', confirmLabel: 'Supprimer', icon: '🗑️',
   })) return;
-  const prev = [...(c.deck_sorts||[])];
-  const removed = prev[idx];
-  if (!removed) return;
-  const next = prev.filter((_, i) => i !== idx);
-  if (await _commitDeckSorts(c, next, prev)) {
+  try {
+    const { spellHostCollection, runSpellRerenderIfHosted } = await _spells();
+    const { recoverableDelete, recoverEntry } = await import('../../shared/recovery.js');
+    const task = { type:'spell', col:spellHostCollection(c), id:c.id, spell:removed, index:idx };
+    if (STATE.adventure?.id !== adv || c.deck_sorts?.[idx] !== removed) return showNotif('Le grimoire a changé. Réessaie.','info');
+    const entry = await recoverableDelete('spell', `${nom} · ${c.nom || 'Grimoire'}`,[task], () => {
+      const prev = [...c.deck_sorts];
+      if (prev[idx] !== removed) throw new Error('Le grimoire a changé.');
+      return _commitDeckSorts(c,prev.filter((_, i) => i !== idx),prev);
+    });
+    if (!entry) return;
     showNotif(`Sort supprimé — ${nom}`, 'info', {
       duration: 8000,
       action: {
         label: '↶ Annuler',
         onClick: async () => {
-          const current = [...(c.deck_sorts || [])];
-          const restored = [...current];
-          restored.splice(Math.min(idx, restored.length), 0, removed);
-          if (!await _commitDeckSorts(c, restored, current)) throw new Error('Restauration du sort impossible');
+          const {data} = await recoverEntry(entry);
+          const live = _getCurrentSpellChar();
+          if (STATE.adventure?.id === adv && live?.id === c.id && spellHostCollection(live) === task.col) {
+            live.deck_sorts = data.deck_sorts;
+            if (!runSpellRerenderIfHosted(live)) _renderFormsChar(live,'sorts');
+          }
           showNotif('Suppression annulée.', 'success');
         },
       },
     });
-  }
+  } catch (error) { showNotif(error.message || 'Suppression refusée.','error'); }
 }
 
 export async function duplicateSort(idx) {
@@ -442,14 +453,21 @@ export async function deleteChar(id) {
   if (_characterDeletionRunning) return;
   _characterDeletionRunning = true;
   const adventureId = STATE.adventure?.id;
+  const uid = STATE.user?.uid;
   try {
+    const { purgeAdventureCharacter, characterCleanupPreview } = await import('../../shared/character-cleanup.js');
+    const current = () => STATE.adventure?.id === adventureId && STATE.user?.uid === uid && STATE.isAdmin && STATE.currentPage === 'characters';
+    if (!current()) return;
+    const character = STATE.characters?.find(c => c.id === id) || (charSession.getCurrentChar()?.id === id && charSession.getCurrentChar());
+    if (!character) return showNotif('Cette fiche n’est plus disponible.', 'info');
+    const affected = characterCleanupPreview(id);
     if (!await confirmModal(
-      'Supprimer définitivement la fiche, son inventaire et ses notes ? Ses liens dans l’aventure seront retirés. Les textes écrits et les historiques partagés ne sont pas effacés.',
-      { title: 'Supprimer le personnage', confirmLabel: 'Supprimer définitivement', danger: true },
-    )) return;
-    if (STATE.adventure?.id !== adventureId) throw new Error('L’aventure active a changé. Aucune donnée n’a été supprimée.');
+      `Supprimer <b>${_esc(character.nom || 'ce personnage')}</b>, son inventaire, ses notes et ses liens ?` +
+      (affected ? `<br><br>Liens déjà identifiés : ${affected}.` : '') +
+      '<br><br>Toutes les références seront vérifiées avant suppression. La fiche reste récupérable 7 jours dans ce navigateur. Les liens modifiés depuis ne seront pas écrasés. Les pions et l’activité du Bastion ne seront pas rétablis.',
+      { title:'Supprimer le personnage',confirmLabel:'Supprimer',danger:true },
+    ) || !current()) return;
     showNotif('Vérification des références du personnage…', 'info');
-    const { purgeAdventureCharacter } = await import('../../shared/character-cleanup.js');
     await purgeAdventureCharacter(id);
   } catch (e) {
     console.error('[deleteChar]', e);
@@ -561,7 +579,9 @@ export async function createNewChar() {
 /** Crée un personnage rattaché au compte (uid) donné.
  *  Les règles Firestore autorisent un MJ à créer un perso pour un autre uid
  *  (allow create: ... || isAdvAdmin). */
-async function _createCharForOwner(uid, ownerPseudo) {
+export async function _createCharForOwner(uid, ownerPseudo) {
+  const page = STATE.currentPage;
+  const adventureId = STATE.adventure?.id;
   try {
     const data = {
       uid,
@@ -575,10 +595,15 @@ async function _createCharForOwner(uid, ownerPseudo) {
       equipement:{}, inventaire:[], deck_sorts:[], quetes:[], notes:'',
     };
     const characterId = await addToCol('characters', data);
+    if (adventureId !== STATE.adventure?.id || page !== STATE.currentPage) return;
     // `addToCol` alimente déjà le cache local : transmettre son identifiant à
     // la page suffit pour ouvrir la nouvelle fiche, sans lecture Firestore.
     setTargetCharacter(characterId);
     showNotif('Personnage créé !','success');
+    if (page === 'admin') {
+      const { navigate } = await import('../../core/navigation.js');
+      return navigate('characters');
+    }
     await PAGES.characters();
   } catch (e) { notifySaveError(e); }
 }
