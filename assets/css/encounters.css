@@ -13,25 +13,25 @@
   height:100%; min-height:430px; display:flex; flex-direction:column;
   gap:10px; padding:16px 20px 0; margin:0;
 }
-#modal-body .enc-work :is(input:not([type=checkbox],[type=file]),select,button) {
+#modal-body :is(.enc-work,.vtt-workbench) :is(input:not([type=checkbox],[type=file]),select,button,textarea) {
   min-width:0; min-height:32px; width:auto; padding:6px 10px; margin:0; border-radius:7px;
   color:var(--text); background:var(--surface-sunken); border:1px solid var(--border-strong);
   font:500 13px/1.35 var(--font-body); text-transform:none; letter-spacing:0; box-shadow:none;
 }
-#modal-body .enc-work button {
+#modal-body :is(.enc-work,.vtt-workbench) button {
   display:inline-flex; align-items:center; justify-content:center; gap:5px;
   color:var(--text-soft); background:var(--surface-2); cursor:pointer; font-weight:600;
 }
-#modal-body .enc-work button:disabled { opacity:.4; cursor:default; }
-#modal-body .enc-work button.enc-danger { color:var(--crimson-tx); }
-#modal-body .enc-work button:enabled:hover,
-#modal-body .enc-work button[aria-pressed=true] {
+#modal-body :is(.enc-work,.vtt-workbench) button:disabled { opacity:.4; cursor:default; }
+#modal-body :is(.enc-work,.vtt-workbench) button.enc-danger { color:var(--crimson-tx); }
+#modal-body :is(.enc-work,.vtt-workbench) button:enabled:hover,
+#modal-body :is(.enc-work,.vtt-workbench) button[aria-pressed=true] {
   background:var(--action-tint); color:var(--action-text);
   border-color:color-mix(in srgb,var(--action-text) 50%,transparent);
 }
-#modal-body .enc-work button.enc-primary { background:var(--action); color:var(--on-action); border-color:transparent; }
-#modal-body .enc-work :focus-visible { outline:2px solid var(--action-text); outline-offset:-2px; }
-#modal-body .enc-work :is(small,details,p) { color:var(--text-muted); font:normal var(--fs-xs)/1.45 var(--font-body); }
+#modal-body :is(.enc-work,.vtt-workbench) button.enc-primary { background:var(--action); color:var(--on-action); border-color:transparent; }
+#modal-body :is(.enc-work,.vtt-workbench) :focus-visible { outline:2px solid var(--action-text); outline-offset:-2px; }
+#modal-body :is(.enc-work,.vtt-workbench) :is(small,details,p) { color:var(--text-muted); font:normal var(--fs-xs)/1.45 var(--font-body); }
 #modal-body .enc-work :is(.enc-actions,nav,footer,.enc-wrow,.enc-line,.enc-party) {
   display:flex; align-items:center; gap:8px; flex-wrap:wrap;
 }
@@ -122,4 +122,95 @@
   #modal-body .enc-work .enc-actions button { padding-inline:2px; }
   #modal-body .enc-work .enc-members :is(img,i) { width:26px; height:26px; }
   #modal-body .enc-work footer small { flex-basis:100%; text-align:center; }
+}
+
+/* Outils de scène : une liste courte et des actions alignées côté MJ. */
+#modal-box:has(> #modal-body > .vtt-workbench) {
+  width:min(620px,96vw); max-width:96vw; max-height:92dvh; padding:0;
+  display:flex; flex-direction:column; overflow:hidden;
+}
+#modal-box:has(> #modal-body > .vtt-workbench) > #modal-title {
+  margin:0; padding:14px 20px; position:static; flex:none; border-radius:0; background:var(--surface-1);
+}
+#modal-body:has(> .vtt-workbench) { min-height:0; overflow:auto; padding:0; }
+#modal-body .vtt-workbench {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:14px; padding:18px 20px;
+  color:var(--text); font:normal var(--fs-sm)/1.45 var(--font-body);
+}
+.vtt-workbench .vb-line { display:flex; gap:12px; align-items:center; justify-content:space-between; }
+.vtt-workbench .vb-line > div { min-width:0; display:grid; gap:2px; overflow-wrap:anywhere; }
+.vtt-workbench .vb-rows .vb-line { padding:11px 0; border-top:1px solid var(--border); }
+.vtt-workbench .vb-rows .vb-line:last-child { padding-bottom:0; }
+
+#modal-body .vtt-workbench :is(p,small,.vb-line span) {
+  font:400 var(--fs-sm)/1.45 var(--font-body); color:var(--text-soft); margin:0;
+}
+#modal-body .vtt-workbench .vb-source {
+  border-left:3px solid var(--action); padding:10px 12px; background:var(--surface-2); border-radius:3px 8px 8px 3px;
+}
+#modal-body .vtt-workbench .vb-source small { color:var(--text-muted); font-size:var(--fs-xs); }
+#modal-body .vtt-workbench .vb-line strong { font-weight:650; color:var(--text); }
+#modal-body .vtt-workbench em {
+  display:inline-block; font:500 var(--fs-xs)/1.45 var(--font-body); color:var(--action-text);
+  background:var(--action-tint); padding:1px 6px; border-radius:5px; margin-left:6px;
+}
+#modal-body .vtt-workbench .vb-line button { flex:none; }
+#modal-body .vtt-workbench button.vb-primary { background:var(--action); color:var(--on-action); border-color:transparent; }
+#modal-body .vtt-workbench input[type=search] { width:100%; min-height:36px; }
+.vtt-workbench[aria-busy=true] { pointer-events:none; opacity:.75; }
+@media (max-width:480px) {
+  #modal-body .vtt-workbench { padding:12px; }
+  #modal-body .vtt-workbench .vb-line { flex-wrap:wrap; gap:8px; }
+}
+
+#vtt-root #vtt-placement-ghost.is-event-zone {
+  position:absolute; top:0; left:0; pointer-events:none; border:2px dashed var(--action-text);
+  border-radius:2px; opacity:1; background:color-mix(in srgb,var(--action) 22%, transparent);
+  box-shadow:inset 0 0 0 1px var(--surface-sunken); box-sizing:border-box;
+}
+#vtt-root #vtt-event-pending {
+  position:absolute; z-index:32; left:12px; bottom:calc(var(--dock-h, 54px) + 10px);
+  display:inline-flex; align-items:center; gap:7px; padding:7px 12px;
+  background:var(--surface-1); border:1px solid var(--amber-tx); border-radius:8px;
+  font:650 var(--fs-sm)/1.3 var(--font-body); color:var(--amber-tx); cursor:pointer;
+}
+#vtt-root #vtt-event-pending::before {
+  content:""; border-radius:50%; width:7px; height:7px; background:currentColor;
+}
+#vtt-root :is(#vtt-placement-ghost.is-event-zone,#vtt-event-pending)[hidden] { display:none; }
+
+#modal-box:has(> #modal-body > .vtt-cues) { width:min(716px,96vw); }
+#modal-body .vtt-cues :is(form,fieldset,label) { min-width:0; display:grid; gap:7px; align-content:start; margin:0; }
+#modal-body .vtt-cues form { gap:16px; }
+#modal-body .vtt-cues fieldset {
+  padding:12px; border:1px solid var(--border-md); border-radius:10px;
+  background:var(--surface-1); gap:12px; grid-template-columns:minmax(0,1fr);
+}
+#modal-body .vtt-cues legend { padding:0 6px; color:var(--action-text); font-weight:650; }
+#modal-body .vtt-cues label { color:var(--text-soft); font:550 var(--fs-sm)/1.3 var(--font-body); }
+#modal-body .vtt-cues form :is(input,textarea,select) { width:100%; min-width:0; box-sizing:border-box; height:auto; }
+#modal-body .vtt-cues textarea { resize:vertical; min-height:68px; }
+#modal-body .vtt-cues select { min-height:34px; }
+#modal-body .vtt-cues :is(.vb-area,.vb-saves,.vb-pair) { display:grid; gap:10px; align-items:end; }
+#modal-body .vtt-cues .vb-area { grid-template-columns:repeat(2,minmax(0,1fr)) auto; }
+#modal-body .vtt-cues .vb-saves { grid-template-columns:minmax(0,1fr) 60px 60px; }
+#modal-body .vtt-cues .vb-pair { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch; gap:14px; }
+#modal-body .vtt-cues .vb-actions { display:flex; flex-wrap:wrap; gap:6px; padding-top:6px; }
+#modal-body .vtt-cues footer.vb-actions { justify-content:flex-end; padding:0; }
+#modal-body .vtt-cues .vb-cue { display:grid; gap:5px; padding:14px 0; border-top:1px solid var(--border); overflow-wrap:anywhere; }
+#modal-body .vtt-cues .vb-cue.is-pending { border-left:3px solid var(--amber-tx); padding-left:12px; }
+#modal-body .vtt-cues .vb-cue:not(.is-pending) em { background:var(--surface-2); color:var(--text-soft); }
+#modal-body .vtt-cues .vb-cue em { flex:none; }
+#modal-body .vtt-cues .vb-cue :is(small,.vb-warn) { color:var(--amber-tx); }
+#modal-body .vtt-cues .vb-cue p { white-space:pre-line; }
+#modal-body .vtt-cues .vb-cue button.enc-danger { margin-left:auto; }
+@media (max-width:640px) {
+  #modal-body .vtt-cues .vb-pair { grid-template-columns:minmax(0,1fr); }
+  #modal-body .vtt-cues .vb-area { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #modal-body .vtt-cues .vb-area button { grid-column:1/-1; }
+  #modal-body .vtt-cues .vb-cue button.enc-danger { margin-left:0; }
+}
+@media (max-height:768px) {
+  #modal-body .vtt-cues { padding-block:12px; }
+  #modal-body .vtt-cues form { gap:12px; }
 }

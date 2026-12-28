@@ -44,6 +44,20 @@ Dans le **Bestiaire principal → Rencontres**, pars de zéro ou d’une sélect
 - **Table → Placer → Rencontres** : choisis la vague, puis son emplacement sur la carte. **Poser masqués** permet de préparer une embuscade. **Révéler** ne concerne que les pions masqués de cette vague sur la scène en cours. Les autres pions masqués restent cachés.
 - **Butin** : l’or et les objets garantis s’ajoutent au tirage facultatif des créatures de **toutes les vagues**, y compris les renforts non placés. Vérifie le tirage avant de le déposer en **réserve MJ**. Le partage avec les joueurs reste une action séparée.
 
+## Une mission, plusieurs groupes (MJ)
+
+1. Prépare la carte de départ, ses adversaires et ses vagues cachées. Dans **Scènes → …** (ou clic droit sur le nom de la scène), choisis **Versions par groupe**.
+2. **Créer et ouvrir** démarre une copie en aperçu MJ. Les portes, l’éclairage, le brouillard, les images, les repères privés, les dessins, les figurants indépendants et les ennemis partent de l’état du modèle à cet instant. Les PJ, PNJ liés, invocations, effets de combat et zones temporaires ne sont pas dupliqués.
+3. Partage cette version quand tu es prêt. La fois suivante, **Reprendre** retrouve la même carte avec ses modifications. Ouvre le modèle pour préparer un autre groupe. Une modification ultérieure du modèle ne remplace jamais une partie commencée.
+
+Les versions distinguent la mission **et** le groupe. La séance et le combat restent ceux de la table : il ne s’agit pas de combats simultanés. Les versions isolent la progression, pas les droits de lecture Firestore de l’aventure.
+
+## Événements de la scène (MJ)
+
+**Scènes → …** sur la scène ouverte, ou **Placer → Rencontres → Événements de la scène**. Choisis un tour, un seuil de PV restants ou une zone à franchir. Pour des renforts, pose les pions masqués au préalable. Pour le terrain, choisis l’état, la sauvegarde, le DD et la durée. Pour une simple consigne privée, choisis le rappel.
+
+Sur la scène partagée que tu regardes, un compteur apparaît à la première condition satisfaite. **Valider** applique la conséquence ; **Ignorer** laisse le terrain intact. Une règle ne rejoue pas tant que tu ne l’as pas réarmée. Les règles et décisions restent sur ce navigateur, pour ce MJ. Les nouvelles copies héritent des règles du modèle sur cet appareil, reliées à leurs propres pions. Les effets validés sur la table sont synchronisés avec les joueurs.
+
 ## À la table
 
 En combat, clique sur le **libellé au-dessus du nom du personnage** dans le pupitre pour ouvrir **Mon tour**. Il indique les actions et déplacements restants, les états actifs, les événements reçus et les réactions encore possibles. Il utilise le journal récent déjà chargé. Le repère de fin de tour est propre au compte et au pion sur cet appareil ; à défaut, le récapitulatif porte sur le round actuel et le précédent. Aucune réaction n’est déclenchée à ta place.
