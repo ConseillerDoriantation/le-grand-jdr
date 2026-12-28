@@ -180,6 +180,11 @@ export function runTransaction(_, work) {
 
 // Les modules communs importent aussi ces opérations, jamais disponibles ici.
 function unavailable() { throw new Error('Opération indisponible en entraînement.'); }
+// Le VTT détache son observateur à la fermeture même en solo. Aucun relais
+// réseau ne doit, en revanche, pouvoir s'abonner aux écritures du terrain.
+export function observeWrites(observer) {
+  if (observer) unavailable();
+}
 export {
   unavailable as collectionGroup, unavailable as startAt,
   unavailable as createUserWithEmailAndPassword, unavailable as signInWithEmailAndPassword,

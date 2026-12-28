@@ -2,9 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   db, collection, doc, onSnapshot, setDoc, getDoc, getDocs, updateDoc, writeBatch,
-  increment, deleteField, serverTimestamp, limit, orderBy, query, where, runTransaction,
+  increment, deleteField, serverTimestamp, limit, orderBy, query, where, runTransaction, observeWrites,
 } from '../assets/js/features/training/memory.js';
 import { startingLayout, trainingHero } from '../assets/js/features/training/scenario.js';
+
+test('le terrain accepte la fermeture du relais mais refuse tout transfert de ses écritures', () => {
+  assert.equal(db.training,true);
+  assert.doesNotThrow(() => observeWrites(null));
+  assert.throws(() => observeWrites(() => {}), /indisponible en entraînement/);
+});
 
 test('la copie ne partage ni les objets, ni le deck, ni les builds de la fiche', () => {
   const hero = { id:'source', uid:'user', controlDelegates:['friend'], inventaire:[{ qty:2 }],
