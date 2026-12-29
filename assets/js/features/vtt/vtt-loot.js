@@ -1308,6 +1308,12 @@ function _addToStash(entry) {
 // Le tirage est figé dans l'aperçu MJ. On résout les vrais articles seulement
 // au dépôt et on n'envoie rien si l'un d'eux a disparu entre-temps.
 export async function depositEncounterLoot({items,gold}, current) {
+  const entries = await encounterLootEntries({items,gold},current);
+  await _deposit('stash',entries);
+}
+
+// Pour un coffre, le dépôt et l’ouverture sont validés ensemble par le MJ.
+export async function encounterLootEntries({items,gold}, current) {
   if (!current() || !STATE.isAdmin) throw new Error('Scène inactive');
   if (!Number.isSafeInteger(gold) || gold < 0) throw new Error('Montant d’or invalide');
   const entries = await Promise.all(items.map(async row => {
@@ -1318,7 +1324,7 @@ export async function depositEncounterLoot({items,gold}, current) {
   }));
   if (gold > 0) entries.push({kind:'gold',nom:'Or',amount:gold});
   if (!current() || !entries.length || !STATE.isAdmin) throw new Error('Dépôt impossible');
-  await _deposit('stash',entries);
+  return entries;
 }
 async function _vttLootAddItemToStash(item, qty, catTemplate) {
   await _addToStash(_lootCatalogEntry(item, qty, catTemplate || 'classique'));

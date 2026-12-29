@@ -58,6 +58,59 @@ Les versions distinguent la mission **et** le groupe. La séance et le combat re
 
 Sur la scène partagée que tu regardes, un compteur apparaît à la première condition satisfaite. **Valider** applique la conséquence ; **Ignorer** laisse le terrain intact. Une règle ne rejoue pas tant que tu ne l’as pas réarmée. Les règles et décisions restent sur ce navigateur, pour ce MJ. Les nouvelles copies héritent des règles du modèle sur cet appareil, reliées à leurs propres pions. Les effets validés sur la table sont synchronisés avec les joueurs.
 
+## Interrompre un combat entre deux soirées (MJ)
+
+1. Sur la scène partagée, choisis **Suspendre** (marque-page, à côté de la fin de combat). Les joueurs quittent la scène. Si la soirée est finie, termine aussi la **séance** pour les statistiques. La pause du chronomètre seule ne libère pas la table.
+2. Tu peux partager une autre scène et y jouer un autre combat. Pour jouer sur une même carte avec deux groupes, utilise les **Versions par groupe**. Une seule sauvegarde est possible par scène et un seul combat peut être actif à la fois.
+3. Rouvre la vignette **Pause · R…**, puis **Reprendre**. Vérifie le résumé et les éventuels écarts de PV, PM et garde : seules les fiches cochées reprendront leurs anciennes valeurs. **Reprendre et partager** replace les pions, rétablit le tour et les actions, les durées des états, les recharges et les zones temporaires encore présentes. La minuterie reste en pause. Démarre la séance séparément si tu veux enregistrer les statistiques.
+
+La sauvegarde n’est pas une copie intégrale de la carte. Un pion ou une zone supprimés ne sont pas recréés. L’inventaire, l’or et l’XP ne sont pas remontés dans le temps. La reprise consomme la sauvegarde. Pour y renoncer sans reprendre, ouvre la scène puis **… → Abandonner la sauvegarde**. Une scène suspendue ne peut pas être supprimée.
+
+## Décor interactif
+
+**MJ → Décor** (main près du zoom) ou **Scènes → … → Décor interactif**. Choisis un élément, place-le sur une case et choisis sa visibilité. Tu peux autoriser une interaction libre ou demander une compétence de l’aventure et définir son DD. La fouille d’un élément caché est distincte de son utilisation.
+
+**Joueur → Interagir** : choisis ton personnage si tu en contrôles plusieurs. Il faut être sur la case ou à une case, sans obstacle fermé. Tu peux cliquer sur un repère visible ou **Fouiller les alentours**, même si la liste est vide. La fouille utilise Perception, Investigation ou Fouille si disponible, sinon une demande au MJ.
+
+**MJ → Journal → Examiner** : vérifie la portée et le résultat, puis choisis la suite. Un jet, même réussi, ne déclenche pas l’effet tout seul.
+
+- **Coffre** : à l’ouverture, l’or et les objets vont une seule fois dans le butin partagé de la table.
+- **Piège** : révéler ne désamorce pas. Le franchissement par un PJ alerte le MJ sur la scène partagée qu’il regarde. Il peut ignorer l’alerte, désamorcer ou déclencher le piège. Les conséquences inscrites restent une consigne privée à appliquer en jeu, sans dégâts automatiques.
+- **Levier** : ouvre, ferme ou inverse une porte ou une fenêtre du VTT avancé. Ouvrir déverrouille le passage.
+- **Indice** : texte ou image. La lecture libre ne nécessite pas de validation ; après un test validé, le contenu est disponible pour le groupe.
+- **Passage** : hors combat, le MJ confirme la destination, les pions à transférer et les joueurs qui les suivent. Le passage reste réutilisable.
+
+Jusqu’à 40 éléments par scène. Les réglages privés, éléments cachés, alertes de pièges et règles d’événements restent sur le navigateur du MJ qui a préparé la carte. Les effacer avec les données du navigateur les ferait perdre. Les repères révélés et l’état du décor sont partagés. Les copies créées depuis ce navigateur héritent des réglages, pas des alertes.
+
+## Défi collectif
+
+Sur la scène partagée, ouvre **Scènes → … → Défi collectif**. Saisis un objectif, par exemple « Sortir du temple avant l’effondrement ». Par défaut, le groupe doit obtenir **4 réussites avant 3 échecs**, avec un **DD de 11**. Le MJ peut choisir de 1 à 12 réussites, de 1 à 8 échecs et un DD de 1 à 30. Aucune compétence à préparer.
+
+- **Joueur** : clique sur la progression au-dessus de la carte. Vérifie le personnage, choisis une compétence et clique sur **Contribuer**. C’est un jet public du lanceur habituel, pas un deuxième jet. Les jets libres du journal ne participent pas au défi.
+- **MJ** : ouvre la même progression et décide si l’approche convient. Compte le résultat proposé ou clique sur **Écarter**. Un 20 naturel réussit, un 1 naturel échoue ; sinon le total doit atteindre le DD. Un jet ne vaut qu’un point.
+- Pour une initiative RP, inscris éventuellement la raison puis utilise **+ Réussite** ou **+ Échec**. Cette décision n’ajoute pas de jet aux statistiques.
+- Le premier seuil atteint arrête les contributions. **Annuler le dernier point** corrige aussi un résultat décisif, sans effacer le jet du journal. **Clore le défi** publie le bilan et libère la scène. Tu peux aussi l’interrompre en cours de route.
+
+La progression est conservée sur la scène, pas sur ses copies. En cas de séparation, chaque scène partagée peut avoir son défi. Le journal reste commun : n’y inscris pas d’information secrète. Les jets à examiner viennent du journal récent ; le navigateur du MJ en retient jusqu’à 60 pendant la partie. Valide les jets en attente avant de quitter la table.
+
+## Passages et groupes séparés
+
+1. Dans **Décor interactif → Passage**, choisis la scène de destination. Clique sur la miniature pour fixer la case d’arrivée ou renseigne **Colonne** et **Ligne**. Par défaut, l’arrivée est au centre. Enregistre le passage.
+2. Le MJ choisit **Préparer le passage…**, ou examine la demande d’un joueur dans le journal. Le joueur qui demande à passer doit être à portée du repère. Dans ce cas, seul son pion est coché au départ.
+3. Vérifie les pions, l’aperçu numéroté et **Qui change de scène ?** avant de confirmer. Tu peux ajuster l’arrivée pour ce trajet sans changer le passage enregistré.
+
+**Tous les joueurs de cette scène** change la vue de ce groupe ; **Seulement ceux des pions cochés** permet de le séparer. Les comptes concernés sont indiqués sous chaque personnage : propriétaire, relais actif et, le cas échéant, délégué à l’origine de la demande. Un compte ne peut voir qu’une scène à la fois. **Partager la carte sans déplacer les pions** change uniquement la vue.
+
+La table tente de conserver la formation près de l’arrivée, puis cherche des cases libres autour du point. Si la place manque ou si une fiche aurait deux pions à l’arrivée, corrige la sélection avant de valider. Les PNJ, les créatures et les pions masqués ou hors grille ne sont pas transférés.
+
+Les joueurs retrouvent leur scène à la reconnexion. Pour les regrouper, ouvre **… → Réunir le groupe ici…** sur la scène voulue et coche les pions à ramener. Les groupes partagent une séance et un seul combat. Pas de transfert pendant un combat actif, ni vers une scène dont le combat est suspendu.
+
+## Ambiance et météo par scène
+
+Dans **Scènes → … → Ambiance et météo**, choisis indépendamment la météo et le fond sonore. **Suivre la table** reprend les réglages généraux. **Son en boucle** associe un son de la bibliothèque, **Silence** coupe uniquement l’ambiance. Si la bibliothèque n’est pas encore indexée, ouvre **Musique** une fois. Clique sur **Enregistrer**.
+
+Chaque joueur bénéficie des réglages de la scène qu’il rejoint, avec ses propres volumes. La playlist de la table et les sons ponctuels continuent.
+
 ## À la table
 
 En combat, clique sur le **libellé au-dessus du nom du personnage** dans le pupitre pour ouvrir **Mon tour**. Il indique les actions et déplacements restants, les états actifs, les événements reçus et les réactions encore possibles. Il utilise le journal récent déjà chargé. Le repère de fin de tour est propre au compte et au pion sur cet appareil ; à défaut, le récapitulatif porte sur le round actuel et le précédent. Aucune réaction n’est déclenchée à ta place.

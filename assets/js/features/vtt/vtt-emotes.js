@@ -70,6 +70,7 @@ export function watchDiceSkills(current) {
       lsJson.get(DICE_SKILLS_STORAGE_KEY, DICE_SKILLS_DEFAULT));
     if (VS.selected) _renderInspector(VS.tokens[VS.selected]?.data ?? null);
     if (_chatMsgs.some(m => m.checkRequest)) _renderChatLog(_chatMsgs);
+    if (VS.activePage?.challenge) document.dispatchEvent(new Event('vtt-challenge-rolls'));
     document.dispatchEvent(new CustomEvent('vtt-roll-history'));
   });
 }
@@ -117,7 +118,7 @@ export function _vttToggleRollHidden() {
   document.dispatchEvent(new CustomEvent('vtt-roll-history'));
 }
 
-export async function _vttRollSkill(skillName, stat, explicitId, kind = 'skill', checkId = null) {
+export async function _vttRollSkill(skillName, stat, explicitId, kind = 'skill', checkId = null, decorRequest = null, challengeAttempt = null) {
   const ability = kind === 'ability';
   const uid = STATE.user?.uid;
   const { actorId, token: t } = resolveVttRollActor(
@@ -125,7 +126,7 @@ export async function _vttRollSkill(skillName, stat, explicitId, kind = 'skill',
     { explicitId, isAdmin: STATE.isAdmin },
   );
   const genericMjRoll = STATE.isAdmin && actorId === VTT_ROLL_WITHOUT_TOKEN;
-  if ((!t && !genericMjRoll) || (ability && t?.id !== explicitId)) {
+  if ((!t && !genericMjRoll) || ((ability || decorRequest || challengeAttempt) && t?.id !== explicitId)) {
     showNotif('Choisis un personnage disponible pour lancer cette compétence.', 'info');
     document.dispatchEvent(new CustomEvent('vtt-roll-history'));
     return;
@@ -205,6 +206,8 @@ export async function _vttRollSkill(skillName, stat, explicitId, kind = 'skill',
       rollSkill: skillName, rollStat: stat, rollKind: ability ? 'ability' : 'skill',
       ...(context.bucket.field === 'byDate' ? { statsDayKey:context.bucket.key } : {}),
       ...(checkId && !gmOnly && !simulated ? { checkId } : {}),
+      ...(decorRequest && !gmOnly && !simulated ? { decorRequest } : {}),
+      ...(challengeAttempt && !gmOnly && !simulated && !ability && !checkId && !decorRequest ? { challengeAttempt } : {}),
       rollEquipBonus: equipSkillBonus || 0,
       rollSkillBonus: skillProfBonus || 0,
       rollSkillLevel: _skillLvl || null,

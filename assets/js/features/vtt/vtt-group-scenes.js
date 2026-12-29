@@ -79,7 +79,7 @@ export function versionDrawing(row, pageId, uid) {
 }
 
 export function versionScene(source, sourceId, link, order, instance) {
-  const { id:_id, createdAt:_created, updatedAt:_updated, sceneVersion, ...values } = source;
+  const { id:_id, createdAt:_created, updatedAt:_updated, challenge:_challenge, sceneVersion, ...values } = source;
   const group = party(link);
   if (!group || sceneVersion || !sourceId) throw new Error('Choisis une scène modèle et un groupe.');
   return { ...deepClone(values), name:`${source.name || 'Scène'} · ${group.group}`, folder:String(source.folder || '').trim(),

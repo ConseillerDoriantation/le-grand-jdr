@@ -621,7 +621,10 @@ function _renderCombatTracker() {
   if (!el || !root) return;
   const combat = VS.session?.combat;
   const mj = STATE.isAdmin;
-  const active = !!combat?.active && (mj || !!VS.activePage?.id);
+  // En consultant une sauvegarde, ne pas afficher le ruban du groupe
+  // actuellement en combat par-dessus les pions de l’autre groupe.
+  const active = !!combat?.active && (mj || !!VS.activePage?.id)
+    && !VS.session?.combatHolds?.[VS.activePage?.id];
   root.dataset.combat = active ? 'on' : mj ? 'idle' : 'off';
   el.setAttribute('aria-hidden', String(!active));
   el.toggleAttribute('inert', !active);
@@ -690,6 +693,7 @@ function _renderCombatTracker() {
         <button type="button" class="vtt-chip vtt-next-round" data-vtt-fn="_vttNextRound" title="Round suivant : réinitialiser déplacements et actions, appliquer les effets périodiques" aria-label="Round suivant">
           ${_orderIcon('M4 10a8 8 0 1 1 2 8M4 4v6h6')}<span data-turn-label></span>
         </button>
+        <button type="button" class="vtt-chip vtt-fight-hold" data-vtt-fn="_vttPauseFight" title="Sauvegarder et suspendre le combat" aria-label="Suspendre le combat">${_orderIcon('M5 4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17l-7-4-7 4ZM10 7v5m4-5v5')}<span>Suspendre</span></button>
         <button type="button" class="vtt-chip vtt-chip--danger" data-vtt-fn="_vttToggleCombat" title="Terminer le combat" aria-label="Terminer le combat"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg></button>
       </div>` : ''}`;
     _attachTurnTrack(el.querySelector('.vtt-ribbon-track'));

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { frozenPawn, combatHold } from '../assets/js/features/vtt/vtt-combat-hold.js';
+import { sameCharacterData } from '../assets/js/features/vtt/vtt-scene-state.js';
 
 const layoutSource = fs.readFileSync(new URL('../assets/js/core/layout.js', import.meta.url), 'utf8');
 const presenceSource = fs.readFileSync(new URL('../assets/js/features/vtt/vtt-presence.js', import.meta.url), 'utf8');
@@ -28,6 +30,7 @@ function table({live=false, combat=false, fail=false} = {}) {
   let prompt;
   const apply = ([key,value]) => { if (key === 'session') Object.assign(VS.session,value); };
   const ctx = {
+    sameCharacterData,
     VS, STATE:{isAdmin:true, adventure:{id:'a'},user:{uid:'gm'}}, db:{},console,
     document:{getElementById:id=>[status,fight].find(el=>el.id===id)},
     bandPanel:()=>prompt, closeBandPanel:()=>{if(prompt) prompt.isConnected=false;prompt=null;},
@@ -49,7 +52,7 @@ function table({live=false, combat=false, fail=false} = {}) {
       }
     };},
     setDoc:async (ref,value)=>{const op=[ref,value];batches.push([op]);apply(op);},
-    _requestPlayerReserve:()=>null, TURN_EPOCH_ENABLED:true, nextTurnEpoch:()=>8,
+    frozenPawn, combatHold, _requestPlayerReserve:()=>null, TURN_EPOCH_ENABLED:true, nextTurnEpoch:()=>8,
     _applyTurnEpoch:n=>epochs.push(n), effectRound:()=>0, newTurnClock:()=>({}),
   };
   runInNewContext(turns.slice(turns.indexOf('function _turnResetPatch')).replaceAll('export ', ''),ctx);
@@ -59,6 +62,25 @@ function table({live=false, combat=false, fail=false} = {}) {
   const choose = action => prompt.options.find(item=>item.dataset.start===action).onclick();
   return {ctx,VS,status,fight,batches,stats,epochs,confirm,notes,choose,panel:()=>prompt};
 }
+
+test('groupe séparé : confirmer le tour commun, sans déplacer de joueur ni lancer un combat sur une confirmation périmée', async () => {
+  const {ctx,VS,confirm,batches} = table({live:true});
+  Object.assign(VS.session,{activePageId:'a',playerPages:{j:'b'}});
+  let reserve = 0;
+  ctx._requestPlayerReserve = () => { reserve++; };
+  await ctx._vttStartCombat();
+  assert.deepEqual(confirm,['Le groupe est séparé']);
+  assert.equal(reserve,0);
+  assert.equal(batches.length,0);
+  ctx.confirmModal = async () => { VS.session.playerPages = {j:'c'}; return true; };
+  await ctx._vttStartCombat();
+  assert.equal(batches.length,0);
+  ctx.confirmModal = async () => true;
+  await ctx._vttStartCombat();
+  assert.equal(batches.length,1);
+  assert.equal(VS.session.combat.active,true);
+  assert.deepEqual(VS.session.playerPages,{j:'c'});
+});
 
 test('ouvrir puis refermer les commandes ne crée ni direct, ni combat ; le choix seul reste hors séance', async () => {
   const t = table();

@@ -18,6 +18,7 @@ import { _esc, _searchIncludes, normalizeImageUrl, plural } from '../../shared/h
 import { promptModal } from '../../shared/modal.js';
 import { resolveMapImageUrl } from './vtt-map-library-utils.js';
 import { sceneBackdrop } from './vtt-scene-utils.js';
+import { sharedScene } from './vtt-scene-state.js';
 import { _sesRef, _pgRef } from './vtt-refs.js';
 import { TYPE_COLOR, hpColor } from './vtt-constants.js';
 import { _live } from './vtt-effective.js';
@@ -700,7 +701,8 @@ export function _pageThumbUrl(p) {
 }
 
 function _pageCard(p, broadcastId, { showFolder = false } = {}) {
-  const isPlayers = p.id === broadcastId;
+  const audience = sceneAudience(p.id);
+  const isPlayers = p.id === broadcastId || !!audience;
   const isMj = p.id === VS.activePage?.id;
   const stats = _pageTokens(p.id);
   const bgCount = Array.isArray(p.backgroundImages) ? p.backgroundImages.length : 0;
@@ -708,7 +710,7 @@ function _pageCard(p, broadcastId, { showFolder = false } = {}) {
   const cls = isMj && isPlayers ? 'mj-and-players' : isMj ? 'mj' : isPlayers ? 'players' : '';
   const status = [
     isMj ? '<span class="vtt-page-status is-mj" title="Votre vue">VOUS</span>' : '',
-    isPlayers ? '<span class="vtt-page-status is-live" title="Scène envoyée aux joueurs">● JOUEURS</span>' : '',
+    isPlayers ? `<span class="vtt-page-status is-live" title="Scène envoyée aux joueurs">${audience ? plural(audience,'joueur') : splitScenes() ? 'Principal' : 'Joueurs'}</span>` : '',
     p.fogEnabled ? '<span class="vtt-page-status is-fog" title="Éclairage dynamique actif">◐ ÉCLAIRAGE</span>' : '',
   ].join('');
   const tokenSummary = stats.total
@@ -745,29 +747,38 @@ function sceneCommand(icon, label, action, args) {
 
 const sceneMenuLabel = text => ({label:`<strong class="vtt-scene-menu-heading">${_esc(text)}</strong>`});
 
+const splitScenes = () => Object.keys(VS.session?.playerPages || {}).length > 0;
+const sceneAudience = id => Object.values(VS.session?.playerPages || {}).filter(at => at === id).length;
+const sceneStatusKey = () => JSON.stringify([VS.session?.combatHolds,VS.session?.playerPages]);
+
 export function _pageMenuItems(pageId) {
   const page = VS.pages[pageId];
   if (!page || !STATE.isAdmin) return [];
-  const live = VS.session?.activePageId === pageId;
+  const live = sharedScene(VS.session,pageId);
   const preview = VS.activePage?.id === pageId;
   const items = [sceneMenuLabel(page.name || 'Sans nom')];
+  const held = VS.session?.combatHolds?.[pageId];
+  if (preview && held) items.push(..._holdMenu(held));
   if (!preview) items.push(sceneCommand('eye', live ? 'Rejoindre les joueurs' : 'Ouvrir en privé', '_vttOpenSceneFromPopover', pageId));
   if (!db.training) {
     items.push(sceneCommand('grid', 'Versions par groupe…', '_vttGroupScene', pageId));
+    items.push(sceneCommand('scene','Ambiance et météo…','_vttAtmosphere',pageId));
     if (preview) items.push(sceneCommand('scene','Événements de la scène…','_vttSceneEvents',pageId));
+    if (preview) items.push(sceneCommand('grid','Décor interactif…','_vttSceneDecor',pageId));
+    if (preview) items.push(sceneCommand('play','Défi collectif…','_vttChallenge',pageId));
   }
   items.push(sceneCommand('pencil', 'Modifier la scène', '_vttEditPage', pageId));
-  if (!live) items.push(sceneCommand('share', 'Envoyer les joueurs ici', '_vttSendToPage', pageId));
+  if (splitScenes() && !held) items.push(sceneCommand('share','Réunir le groupe ici…','_vttReunite',pageId));
+  else if (!live && !held) items.push(sceneCommand('share', 'Envoyer les joueurs ici', '_vttSendToPage', pageId));
   return [
     ...items, '---',
     sceneCommand('new', 'Ajouter des images…', '_vttAddPageImages', pageId),
     sceneCommand('scene', 'Remplacer le fond…', '_vttReplacePageMap', pageId),
     sceneCommand('folder', 'Déplacer vers…', '_vttPageMoveMenu', `$event|${pageId}`),
     sceneCommand('copy', 'Dupliquer sans les pions', '_vttDuplicatePage', pageId),
-    '---',
-    live
+    ...(live && splitScenes() ? [] : ['---',live
       ? sceneCommand('withdraw', 'Arrêter le partage', '_vttWithdrawPage', pageId)
-      : sceneCommand('trash', 'Supprimer la scène', '_vttDeletePage', pageId),
+      : sceneCommand('trash', 'Supprimer la scène', '_vttDeletePage', pageId)]),
   ];
 }
 
@@ -1044,6 +1055,7 @@ export function _vttReelToggle() {
 }
 
 const iconPath = {
+  play:'M6 4l13 8-13 8z',
   eye:'M2 12S6 5 12 5s10 7 10 7-4 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   withdraw:'M4 4l16 16M2 12s4-7 10-7c5 0 9 5 10 7a19 19 0 0 1-3 4m-3 2c-1 .6-2.5 1-4 1C6 19 2 12 2 12Z',
   pencil:'m4 16 13-13 4 4L8 20l-5 1zM14 6l4 4', copy:'M9 9h12v12H9zM3 15V3h12',
@@ -1084,17 +1096,21 @@ function _markScenes(root) {
   const live = VS.session?.activePageId;
   root.querySelectorAll('article[data-page-id]').forEach(card => {
     const active = card.dataset.pageId === selected;
-    const players = card.dataset.pageId === live;
+    const count = sceneAudience(card.dataset.pageId);
+    const players = card.dataset.pageId === live || !!count;
     card.classList.toggle('is-active', active);
     card.classList.toggle('is-players', players);
     const open = card.querySelector('button');
     open.setAttribute('aria-current', String(active));
     const note = open.querySelector('em');
-    note.textContent = players ? 'Joueurs' : active ? 'Aperçu MJ' : '';
-    note.hidden = !players && !active;
+    const hold = VS.session?.combatHolds?.[card.dataset.pageId];
+    card.classList.toggle('is-held',!!hold);
+    note.textContent = hold ? `Pause · R${hold.round}` : count ? plural(count,'joueur') :
+      players ? splitScenes() ? 'Principal' : 'Joueurs' : active ? 'Aperçu MJ' : '';
+    note.hidden = !players && !active && !hold;
     open.setAttribute('aria-label', [open.querySelector('b').textContent, note.textContent].filter(Boolean).join(' · '));
     const send = card.querySelector('.vtt-reel-send');
-    if (send) send.hidden = players;
+    if (send) send.hidden = players || !!hold;
   });
 }
 
@@ -1223,8 +1239,9 @@ function _bindLibrarySort(popover) {
 function _renderSceneLibrary(panel, list, selected, players) {
   const prior = _libraryDisplay;
   const changed = !sameSceneList(prior?.list, list);
-  if (!changed && prior.selected === selected && prior.players === players) return;
-  _libraryDisplay = {list, selected, players};
+  const held = sceneStatusKey();
+  if (!changed && prior.selected === selected && prior.players === players && prior.held === held) return;
+  _libraryDisplay = {list, selected, players, held};
   if (changed) {
     _disposeSceneSortables();
     const groups = arrangedScenes().map(g => ({folder:g.folder, pages:g.pages.map(sceneEntry)}));
@@ -1333,6 +1350,13 @@ export function _vttScenePopoverSearch(value, folder) {
   }
 }
 
+function _holdMenu(hold) {
+  return [
+    sceneCommand('play',`Reprendre · Round ${hold.round}`,'_vttResumeFight','resume'),
+    sceneCommand('trash','Abandonner la sauvegarde…','_vttResumeFight','discard'),
+  ];
+}
+
 export function _vttRegieMenu(event) {
   event?.preventDefault?.();
   event?.stopPropagation?.();
@@ -1345,10 +1369,18 @@ export function _vttRegieMenu(event) {
     items.push(sceneCommand('left', `Rejoindre les joueurs sur « ${playerPage.name || 'scène joueurs'} »`,
       '_vttSwitchPage', playerPage.id), '---');
   }
-  if (playerPage?.id !== page.id) items.push(sceneCommand('share', 'Envoyer les joueurs ici', '_vttSendToPage', page.id));
-  items.push(sceneCommand('grid', 'Envoyer avec les pions…', '_vttSendAndBring', page.id));
+  const hold = VS.session?.combatHolds?.[page.id];
+  if (hold) items.push(..._holdMenu(hold));
+  else if (splitScenes()) items.push(sceneCommand('share','Réunir le groupe ici…','_vttReunite',page.id));
+  else {
+    if (playerPage?.id !== page.id) items.push(sceneCommand('share', 'Envoyer les joueurs ici', '_vttSendToPage', page.id));
+    items.push(sceneCommand('grid', 'Envoyer avec les pions…', '_vttSendAndBring', page.id));
+  }
   if (!db.training) items.push('---',
+    sceneCommand('scene','Ambiance et météo…','_vttAtmosphere',page.id),
+    sceneCommand('play', 'Défi collectif…', '_vttChallenge', page.id),
     sceneCommand('grid', 'Versions par groupe…', '_vttGroupScene', page.id),
+    sceneCommand('grid', 'Décor interactif…', '_vttSceneDecor', page.id),
     sceneCommand('scene', 'Événements de la scène…', '_vttSceneEvents', page.id));
   _showCtxMenu(event?.clientX || rect?.left || 0, event?.clientY || rect?.bottom || 0, items);
 }
@@ -1409,10 +1441,11 @@ export function _renderSceneReel() {
   const before = el.querySelector('.vtt-reel-track');
   const moved = old?.selected !== selected;
   const same = old?.filter === _pageFolderFilter;
-  _sceneDisplay = {list:pages, selected, players, total:all.length, filter:_pageFolderFilter};
+  const held = sceneStatusKey();
+  _sceneDisplay = {list:pages, selected, players, total:all.length, filter:_pageFolderFilter, held};
   if (before && same && sameSceneList(old.list, pages)) {
     if (old.total !== all.length) el.querySelector('.vtt-reel-library b').textContent = all.length;
-    if (moved || old.players !== players) _markScenes(el);
+    if (moved || old.players !== players || old.held !== held) _markScenes(el);
     if (hidden || moved) _alignReel(before);
     return;
   }
@@ -1546,15 +1579,18 @@ export function _renderPageTabs() {
   if (STATE.isAdmin) {
     const active = VS.activePage;
     const players = VS.pages?.[VS.session?.activePageId];
-    const synced = !!(active?.id && active.id === players?.id);
+    const synced = sharedScene(VS.session,active?.id);
+    const count = sceneAudience(active?.id);
+    const partial = count ? plural(count,'joueur') : splitScenes() ? 'Groupe principal' : '';
     const root = document.getElementById('vtt-root');
     root?.toggleAttribute('data-vtt-preview', !!active && !synced);
     if (root) root.dataset.reelCompact = _reelCompact ? '1' : '0';
     const sceneName = _esc(active?.name || 'Choisir une scène');
-    const status = !active ? 'Scènes de la table' : synced ? 'Partagée avec les joueurs' : 'Aperçu MJ';
+    const held = VS.session?.combatHolds?.[active?.id];
+    const status = !active ? 'Scènes de la table' : held ? 'Combat suspendu' : synced ? 'Partagée avec les joueurs' : 'Aperçu MJ';
     const scene = `<button type="button" class="vtt-current-scene" data-vtt-fn="_vttReelAll"
         aria-expanded="false" aria-haspopup="dialog" aria-controls="vtt-scene-popover" title="Toutes les scènes · ${sceneName}">
-      <span><strong>${sceneName}</strong><small><i></i>${synced ? 'Partagée<span class="scene-detail"> avec les joueurs</span>' : status}</small></span>
+      <span><strong>${sceneName}</strong><small><i></i>${synced ? partial || 'Partagée<span class="scene-detail"> avec les joueurs</span>' : status}</small></span>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </button>`;
     const playerScene = players ? `<button type="button" class="vtt-follow-scene" data-vtt-fn="_vttSwitchPage" data-vtt-args="${_esc(players.id)}" title="Revenir à la scène des joueurs" aria-label="Revenir sur la scène des joueurs : ${_esc(players.name || 'Scène sans nom')}">
@@ -1567,7 +1603,8 @@ export function _renderPageTabs() {
           <button type="button" class="vtt-regie-send" data-vtt-fn="_vttSendToPage" data-vtt-args="${_esc(active.id)}" title="Envoyer les joueurs sur cette scène" aria-label="Envoyer les joueurs sur ${sceneName}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l16 7-16 7 3-7zm3 7h13"/></svg><span>Envoyer les joueurs</span></button>
           <button type="button" class="vtt-regie-more" data-vtt-fn="_vttRegieMenu" data-vtt-args="$event" aria-label="Déplacer le groupe ou rejoindre les joueurs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
         </div>${playerScene}`;
-    paint(`mj|${_reelCompact}|${active?.id || ''}|${active?.name || ''}|${players?.id || ''}|${players?.name || ''}|${synced}`, state);
+    paint(`mj|${_reelCompact}|${active?.id || ''}|${active?.name || ''}|${players?.id || ''}|${players?.name || ''}|${synced}|${partial}|${held?.id || ''}`, state);
+    root?.toggleAttribute('data-held-scene',!!held);
     _renderSceneReel();
     return;
   }

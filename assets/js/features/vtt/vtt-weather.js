@@ -1,5 +1,7 @@
 // La météo est une ambiance visuelle partagée ; elle ne change pas la visibilité tactique.
-import { setDoc } from '../../config/firebase.js';
+import { db, setDoc } from '../../config/firebase.js';
+import { sceneWeather } from './vtt-atmosphere.js';
+import { saveAtmosphere } from './vtt-scene-atmosphere.js';
 import { STATE } from '../../core/state.js';
 import { lsJson } from '../../shared/local-storage.js';
 import { showNotif } from '../../shared/notifications.js';
@@ -9,7 +11,7 @@ import { vttShouldReduceEffects } from './vtt-fog-performance.js';
 import { bandPanel, showBandPanel, closeBandPanel } from './vtt-band-panel.js';
 
 const cloud = '<path d="M7 15a4.5 4.5 0 0 1-.7-8.94A6 6 0 0 1 17.5 8a3.5 3.5 0 0 1 .5 7z"/>';
-const WEATHER = [
+export const WEATHER = [
   ['clear','Dégagé','<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 5l1.5 1.5m11.2 11.1 1.5 1.5M4.9 19l1.5-1.5M17.6 6.4l1.5-1.5"/>'],
   ['rain','Pluie',cloud + '<path d="M6 18l-1 3m7-3-1 3m7-3-1 3"/>'],
   ['storm','Orage',cloud + '<path d="M14 11l-5 7h5l-3 5"/>'],
@@ -18,8 +20,9 @@ const WEATHER = [
   ['fog','Brume','<path d="M3 5h12m3 0h2M2 10h6m3 0h10M4 15h13m2 0h2M7 20h12"/>'],
 ].map(([id,label,art]) => ({ id, label, icon:`<svg viewBox="0 0 24 24" aria-hidden="true">${art}</svg>` }));
 const _wMeta = id => WEATHER.find(w => w.id === id) || WEATHER[0];
-const _curWeather = () => _wMeta(VS.session?.weather).id;
-const _strength = () => [1,2,3].includes(VS.session?.weatherLevel) ? VS.session.weatherLevel : 2;
+const _current = () => sceneWeather(VS.activePage,VS.session);
+const _curWeather = () => _current().id;
+const _strength = () => _current().level;
 const _prefKey = () => 'vtt.weather.display.' + (STATE.user?.uid || 'guest');
 const _pref = () => lsJson.get(_prefKey(), 'auto');
 const _reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
@@ -28,6 +31,7 @@ let preview = null;
 
 
 function _renderWeatherBtn() {
+  if (preview && (preview.pageId !== VS.activePage?.id || preview.local !== _current().local)) closeBandPanel();
   const el = document.getElementById('vtt-weather');
   if (!el) return;
   const w = _wMeta(_curWeather());
@@ -64,9 +68,13 @@ function _vttWeatherToggle() {
     <div class="vtt-band-segment">${['Légère','Normale','Forte'].map((l,i) =>
       `<button type="button" data-intensity="${i+1}">${l}</button>`).join('')}</div>
   </div>` : '';
-  const panel = showBandPanel('weather', document.querySelector('#vtt-weather button'), 'Météo de la table', `
+  const local = _current().local;
+  const sceneControl = mj && VS.activePage && !db.training ?
+    '<button type="button" class="vtt-atmo-link" data-vtt-fn="_vttAtmosphere">Ambiance et météo de la scène…</button>' : '';
+  const panel = showBandPanel('weather', document.querySelector('#vtt-weather button'), local ? 'Météo de la scène' : 'Météo de la table', `
     <p>En cours : <b data-weather-state>${_wMeta(_curWeather()).label}</b></p>
     ${config}
+    ${sceneControl}
     <h4>Sur mon écran</h4>
     <div class="vtt-band-segment">
       <button type="button" data-fx="auto">Auto</button>
@@ -74,12 +82,12 @@ function _vttWeatherToggle() {
       <button type="button" data-fx="off">Masqué</button>
     </div>
     <p data-weather-note></p>
-    ${mj ? `<footer><button type="button" data-cancel>Annuler</button><button type="button" class="vtt-band-main">Appliquer à tous</button></footer>` : ''}
+    ${mj ? `<footer><button type="button" data-cancel>Annuler</button><button type="button" class="vtt-band-main">${local?'Appliquer à la scène':'Météo générale'}</button></footer>` : ''}
   `, () => { preview = null; _applyWeather(); });
   if (!panel) return;
   const id = _curWeather();
   const level = _strength();
-  if (mj) preview = { id, level, from:id, fromLevel:level };
+  if (mj) preview = { id, level, from:id, fromLevel:level, pageId:VS.activePage?.id, local };
   const sync = () => {
     const pref = _pref();
     const chosen = preview?.id || _curWeather();
@@ -120,7 +128,8 @@ async function _vttSetWeather(id, level = _strength()) {
   const pending = preview;
   if (pending) pending.pending = true;
   try {
-    await setDoc(_sesRef(), { weather:id, weatherLevel:level }, { merge:true });
+    if (_current().local) await saveAtmosphere(VS.activePage,{weather:id,weatherLevel:level});
+    else await setDoc(_sesRef(), { weather:id, weatherLevel:level }, { merge:true });
   } catch (error) {
     console.warn('[vtt] changement météo', error);
     showNotif('La météo n’a pas pu être modifiée.', 'error');

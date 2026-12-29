@@ -464,6 +464,7 @@ body:has(#vtt-group-state) #global-sync-status.is-saved { visibility:hidden; }
 #vtt-root .vmi-body footer { flex-wrap:wrap; }
 #vtt-root #vtt-band-panel .vmi-copy strong { color:var(--text); font-weight:650; }
 #vtt-root #vtt-band-panel .vmi-check,
+#vtt-root .vtt-decor-log .vtt-check-prepare,
 #vtt-root .vtt-log--chat .vtt-check-prepare {
   display:inline-block; min-height:28px; max-width:100%; padding:4px 8px; border-radius:6px;
   font:630 var(--fs-xs)/1.35 var(--font-body); background:var(--action-tint); color:var(--action-text);
@@ -1302,6 +1303,9 @@ body:has(#vtt-group-state) #global-sync-status.is-saved { visibility:hidden; }
 @container vtt-map (width < 1100px) {
   #vtt-root .vtt-camera span { display:none; }
 }
+@container vtt-map (width >= 330px) {
+  #vtt-root .vtt-camera [data-camera=decor] span { display:inline; }
+}
 @container vtt-map (width < 820px) {
   #vtt-root .vtt-camera { inset:10px auto auto 10px; }
   #vtt-root .vtt-camera [data-camera=grid] { display:none; }
@@ -1474,6 +1478,14 @@ body:has(#vtt-group-state) #global-sync-status.is-saved { visibility:hidden; }
 #vtt-ribbon .vtt-chip.is-primary { background:var(--action-tint); color:var(--action-text); }
 #vtt-ribbon .vtt-chip:disabled { opacity:.5; cursor:default; }
 #vtt-ribbon .vtt-chip--danger { color:var(--crimson-tx); }
+#vtt-ribbon .vtt-fight-hold { color:var(--amber-tx); }
+#vtt-ribbon .vtt-fight-hold svg { width:17px; height:17px; stroke-linejoin:round; stroke-linecap:round; }
+@container table-turns (width < 1100px) {
+  #vtt-ribbon .vtt-fight-hold span { display:none; }
+}
+#vtt-root[data-held-scene] .vtt-regie-send,
+#vtt-root .vtt-combat-start > button[hidden] { display:none; }
+#vtt-root :is(.vtt-reel-card,.vtt-scene-popover-card).is-held em { color:#ffe8b1; background:#4d361a; }
 #vtt-ribbon .vtt-chip:not(:disabled):hover { border-color:currentColor; }
 #vtt-ribbon .vtt-next-turn { display:grid; grid-template-columns:minmax(0,1fr) 16px; gap:0 6px; min-width:118px; max-width:142px; height:42px; text-align:left; }
 #vtt-ribbon .vtt-next-turn span { font-size:11px; font-weight:520; align-self:end; }
