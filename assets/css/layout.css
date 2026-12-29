@@ -1151,6 +1151,53 @@ select.input-field { cursor:pointer; }
 .toggle.on::after { left:20px; background:white; }
 
 /* MODAL */
+/* Confirmations compactes utilisées sur la table et dans la console MJ. */
+#modal-overlay:has(#modal-body > .modal-confirm-compact) {
+  align-items:center; background:rgb(4 9 16 / 66%); backdrop-filter:none;
+}
+#modal-box:has(> #modal-body > .modal-confirm-compact) {
+  display:flex; position:relative; inset:auto; flex-direction:column; width:min(492px,calc(100vw - 28px));
+  min-height:0; max-height:calc(100dvh - 40px); overflow:hidden; padding:0;
+  background:var(--surface-1); border-radius:14px; border:1px solid var(--border-md);
+  box-shadow:0 24px 80px rgb(3 8 15 / 36%);
+}
+#modal-box:has(> #modal-body > .modal-confirm-compact) #modal-title {
+  display:flex; align-items:center; position:static; flex:none;
+  margin:0; padding:14px 18px 14px 22px; background:none; border-radius:0;
+  border-bottom:1px solid var(--rule); font:690 18px/1.35 var(--font-body);
+  color:var(--text); letter-spacing:-.02em;
+}
+#modal-box:has(> #modal-body > .modal-confirm-compact) #modal-title button {
+  border:none; background:none; border-radius:7px; color:var(--text-muted);
+}
+#modal-box:has(> #modal-body > .modal-confirm-compact) #modal-title button:hover { color:var(--text); background:var(--surface-2); }
+#modal-body:has(> .modal-confirm-compact), .modal-confirm-compact { display:flex; flex-direction:column; min-height:0; }
+.modal-confirm-compact #cm-message {
+  min-height:0; margin:0; padding:20px 22px 24px; overflow:auto;
+  font:460 var(--fs-sm)/1.57 var(--font-body); color:var(--text-soft); overflow-wrap:anywhere;
+}
+.modal-confirm-compact b { color:var(--text); font-weight:650; }
+.modal-confirm-compact footer {
+  flex:none; display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap;
+  padding:13px 20px; gap:9px; border-top:1px solid var(--rule);
+}
+.modal-confirm-compact footer button {
+  padding:8px 14px; border-radius:7px; cursor:pointer; font:620 13px/1.4 var(--font-body);
+  border:1px solid var(--border-md); background:var(--surface-2); color:var(--text-soft);
+}
+.modal-confirm-compact footer button.primary { color:var(--on-action); background:var(--action); }
+.modal-confirm-compact footer button.danger {
+  color:var(--crimson-tx); border-color:color-mix(in srgb,var(--crimson) 42%,transparent);
+  background:color-mix(in srgb,var(--crimson) 10%,var(--surface-1));
+}
+.modal-confirm-compact footer button:hover { box-shadow:inset 0 0 0 1px currentColor; }
+.modal-confirm-compact footer button:focus-visible { outline:2px solid var(--action); outline-offset:2px; }
+#modal-overlay:not(.show):has(#modal-body > .modal-confirm-compact) { visibility:hidden; }
+@media (max-width:480px) {
+  .modal-confirm-compact footer { padding:12px; gap:7px; }
+  .modal-confirm-compact footer button { flex:auto; padding-inline:9px; min-height:40px; }
+}
+
 .modal-overlay {
   position:fixed;
   inset:0;

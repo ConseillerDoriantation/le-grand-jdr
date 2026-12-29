@@ -9,6 +9,7 @@
 
 import { db, doc, collection, addDoc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp, Timestamp, writeBatch, deleteField, arrayRemove } from '../../config/firebase.js';
 import { makeSortable } from '../../shared/sortable-helper.js';
+import { getDocData } from '../../data/firestore.js';
 import { STATE } from '../../core/state.js';
 import { VS, aid } from './vtt-state.js';
 import { _esc, _norm } from '../../shared/html.js';
@@ -19,16 +20,22 @@ import { openVttSessionDockPanel, registerVttSessionDockPanel, syncVttSessionDoc
 import { createVttAudioPreferences } from './vtt-audio-preferences.js';
 import { playlistOrder, playlistStep, musicResumePosition as _musicResumePosition, restoreMusicTimeline as _restoreMusicTimeline } from './vtt-music-timeline.js';
 import { randomId } from '../../shared/ids.js';
+import { sceneMixer } from './vtt-atmosphere.js';
+import { saveAtmosphere } from './vtt-scene-atmosphere.js';
 
 // ── État local musique ──────────────────────────────────────────────
 // — Musique / sons
 let _sounds        = [];     // [{id, name, url, createdAt}]
 let _playlists     = [];     // [{id, name, color, soundIds[]}]
 let _musicState    = {};     // état Firestore courant
+let _musicReady = false, _sceneReady = false;
+const _mix = () => sceneMixer(VS.activePage,_musicState);
 let _musicCatalogStarted = false;
 let _musicCatalogLoading = false;
 let _musicCatalogReady   = null;
 const _musicSoundLoads     = new Map(); // soundId → Promise lecture doc ciblée
+let _sceneSoundsPromise = null, _musicMount = 0;
+const _missingAmbiences = new Set();
 let _audioEl       = null;   // HTMLAudioElement actif
 let _musicSearch   = ''; // filtre texte de recherche, persisté en session
 let _musicSel      = 'all'; // sélection du rail : 'all' | 'pool' | <playlistId>
@@ -46,7 +53,7 @@ let _autoplayResumeHandler = null;
 const _AUTOPLAY_RESUME_EVENTS = ['pointerdown', 'click', 'keydown', 'touchstart'];
 const _audioPrefs = createVttAudioPreferences();
 
-function _refreshMusicDockTrigger(ms = _musicState) {
+function _refreshMusicDockTrigger(ms = _mix()) {
   const trigger = document.getElementById('vtt-music-trigger');
   if (!trigger) return;
   const live = !!((ms?.playing && ms?.currentSoundId && !ms?.paused) || ms?.ambienceSoundId);
@@ -220,15 +227,39 @@ function _startMusicCatalogListeners() {
   return _musicCatalogReady;
 }
 
+// Une édition de météo ne doit pas démarrer les deux abonnements du lecteur.
+// Pour choisir un son, on lit uniquement l’index s’il n’est pas déjà chargé.
+export async function sceneSounds() {
+  if (!STATE.isAdmin || !aid() || db.training) return [];
+  if (_musicCatalogStarted) {
+    await _startMusicCatalogListeners();
+    return _sounds;
+  }
+  const mount = _musicMount;
+  _sceneSoundsPromise ??= getDocData('vtt','soundsIndex',{throwOnError:true}).then(data => {
+    if (mount !== _musicMount || !STATE.isAdmin) return [];
+    if (!data?.complete) {
+      _sceneSoundsPromise = null;
+      return null;
+    }
+    return Object.entries(data.sounds || {}).map(([id,s]) => ({id,name:s.name}));
+  }).catch(error => {
+    if (mount === _musicMount) _sceneSoundsPromise = null;
+    throw error;
+  });
+  return _sceneSoundsPromise;
+}
+
 function _loadMusicSoundById(soundId) {
   if (!soundId) return Promise.resolve(null);
   const existing = _sounds.find(s => s.id === soundId);
   if (existing) return Promise.resolve(existing);
   if (_musicSoundLoads.has(soundId)) return _musicSoundLoads.get(soundId);
 
+  const mount = _musicMount;
   const promise = getDoc(_sonRef(soundId))
     .then(snap => {
-      if (!snap.exists()) return null;
+      if (!snap.exists() || mount !== _musicMount) return null;
       const sound = { id: snap.id, ...snap.data() };
       _sounds = _sortSoundsByCreatedAt([..._sounds.filter(s => s.id !== sound.id), sound]);
       return sound;
@@ -237,7 +268,7 @@ function _loadMusicSoundById(soundId) {
       console.debug('[vtt music] son introuvable:', soundId, e?.code || e);
       return null;
     })
-    .finally(() => _musicSoundLoads.delete(soundId));
+    .finally(() => { if (_musicSoundLoads.get(soundId) === promise) _musicSoundLoads.delete(soundId); });
   _musicSoundLoads.set(soundId, promise);
   return promise;
 }
@@ -319,7 +350,7 @@ function _renderMusicPanel() {
   const panel = document.getElementById('vtt-music-panel'); if (!panel) return;
   _ensureMusicSprite();
   const mj = STATE.isAdmin;
-  const ms = _musicState;
+  const ms = _mix();
   const playing = !!(ms.playing && ms.currentSoundId);
   const curSound = playing ? _sounds.find(s => s.id === ms.currentSoundId) : null;
   const live = (playing && !ms.paused) || ms.ambienceSoundId;
@@ -531,7 +562,7 @@ function _reflectPlaybackUi() {
   if (!air) { _renderMusicPanel(); return; }   // structure inattendue → rendu complet
 
   const mj = STATE.isAdmin;
-  const ms = _musicState;
+  const ms = _mix();
   const playing = !!(ms.playing && ms.currentSoundId);
   const curSound = playing ? _sounds.find(s => s.id === ms.currentSoundId) : null;
   const live = (playing && !ms.paused) || ms.ambienceSoundId;
@@ -798,7 +829,7 @@ function _renderTracks(resultsOnly = false) {
 
 // Ligne de piste. ctx : 'all' | 'pool' | <playlistId>. Clic = lecture.
 function _trackRow(s, ctx, i, mj) {
-  const ms = _musicState;
+  const ms = _mix();
   const inPlaylist = (ctx !== 'all' && ctx !== 'pool') ? ctx : null;
   const isCurrent = ms.playing && ms.currentSoundId === s.id &&
     (inPlaylist ? ms.currentPlaylistId === inPlaylist : (ctx === 'all' || !ms.currentPlaylistId));
@@ -981,7 +1012,7 @@ function _renderAir(curSound, ms, mj) {
   const ambSound = ambId ? _sounds.find(s => s.id === ambId) : null;
   const ambName = ambId ? (mj && ambSound ? _esc(ambSound.name) : 'En boucle') : 'Aucune';
   const amb = `<div class="vtt-ms-channel amb">
-    <span>Ambiance</span>
+    ${mj && VS.activePage && !db.training ? `<button type="button" class="vtt-atmo-link" data-vtt-fn="_vttAtmosphere" title="Ambiance et météo de la scène">${ms.sceneAmbience?'Scène':'Ambiance'} ↗</button>` : '<span>Ambiance</span>'}
     <div class="amb-row${ambId ? '' : ' idle'}">${ambId ? _MS_WAVE : ''}<b>${ambName}</b></div>
     ${mj && ambId ? `<button type="button" class="ib sm" data-vtt-fn="_vttStopAmbience" aria-label="Couper l’ambiance" data-tip="Couper l’ambiance">${_mi('stop')}</button>` : ''}
   </div>`;
@@ -1095,7 +1126,9 @@ async function _vttStopMusic() {
 // Re-cliquer sur le son d'ambiance courant l'arrête.
 async function _vttPlayAmbience(soundId) {
   if (!STATE.isAdmin) return;
-  const next = _musicState.ambienceSoundId === soundId ? null : soundId;
+  const mix = _mix();
+  const next = mix.ambienceSoundId === soundId ? null : soundId;
+  if (mix.sceneAmbience) return saveAtmosphere(VS.activePage,{ambienceSoundId:next});
   await _setMusicState({ ambienceSoundId: next });
 }
 
@@ -1116,6 +1149,7 @@ function _vttPlayOneShot(soundId) {
 }
 async function _vttStopAmbience() {
   if (!STATE.isAdmin) return;
+  if (_mix().sceneAmbience) return saveAtmosphere(VS.activePage,{ambienceSoundId:null});
   await _setMusicState({ ambienceSoundId: null });
 }
 
@@ -1231,7 +1265,7 @@ function _disarmAutoplayResume() {
 
 function _autoplayStillBlocked() {
   const musicBlocked = !!(_audioEl?.paused && _musicState?.playing && !_musicState?.paused);
-  const ambienceBlocked = !!(_ambienceEl?.paused && _musicState?.ambienceSoundId);
+  const ambienceBlocked = !!(_ambienceEl?.paused && _mix().ambienceSoundId);
   const oneShotBlocked = [..._oneShotEls].some(el => el.paused && !el.ended);
   return musicBlocked || ambienceBlocked || oneShotBlocked;
 }
@@ -1250,7 +1284,7 @@ function _armAutoplayResume() {
   _autoplayResumeHandler = () => {
     const attempts = [];
     if (_audioEl && _audioEl.paused && _musicState?.playing && !_musicState?.paused) attempts.push(_audioEl.play());
-    if (_ambienceEl && _ambienceEl.paused && _musicState?.ambienceSoundId) attempts.push(_ambienceEl.play());
+    if (_ambienceEl && _ambienceEl.paused && _mix().ambienceSoundId) attempts.push(_ambienceEl.play());
     _oneShotEls.forEach(el => { if (el.paused && !el.ended) attempts.push(el.play()); });
     if (!attempts.length) { _disarmAutoplayResume(); return; }
     Promise.all(attempts).then(_disarmAutoplayWhenReady).catch(err => {
@@ -1296,7 +1330,19 @@ function _fadeOutCurrent(ms) {
 
 // Applique l'état ambiance (ms.ambienceSoundId) au 2ᵉ canal audio, indépendamment
 // de la musique principale (elle peut jouer ou non). En boucle, volume dédié.
+export function refreshSceneAmbience(ready = true) {
+  _sceneReady = ready;
+  if (!ready) return;
+  const mix = _mix();
+  _refreshMusicDockTrigger(mix);
+  _syncAmbience(mix);
+  if (document.getElementById('vtt-music-panel')?.dataset.open === '1') _reflectPlaybackUi();
+}
+
 function _syncAmbience(ms) {
+  // Entre deux instantanés, ne pas intercaler l'ambiance générale (ni
+  // interrompre une même boucle au retour sur la table).
+  if (!_sceneReady || (!_musicReady && !ms.sceneAmbience)) return;
   const id = ms?.ambienceSoundId || null;
   if (!id) { const el = _ambienceEl; _ambienceEl = null; _fadeOutAndDispose(el, _AMB_FADE_MS); return; }
   // Même ambiance déjà en cours → rien à faire (juste garder le volume à jour).
@@ -1306,13 +1352,24 @@ function _syncAmbience(ms) {
   }
   const sound = _sounds.find(s => s.id === id);
   if (!sound) {
+    if (ms.sceneAmbience && _missingAmbiences.has(id)) { _killAmbience(); return; }
     // Catalogue pas encore ouvert (joueur, ou MJ sans le panneau Musique) : 1 lecture
     // pour le son ciblé au lieu de toute la bibliothèque (≈ 640 docs). Le catalogue
     // complet ne se charge qu'à l'ouverture du panneau.
     const loader = _musicCatalogStarted
       ? _startMusicCatalogListeners().then(() => _sounds.find(s => s.id === id) || null)
       : _loadMusicSoundById(id);
-    loader.then(found => { if (found && _musicState?.ambienceSoundId === id) _syncAmbience(_musicState); });
+    const adventure = aid(), mount = _musicMount;
+    loader.then(found => {
+      if (mount !== _musicMount || adventure !== aid() || _mix().ambienceSoundId !== id) return;
+      if (found) _syncAmbience(_mix());
+      else if (_mix().sceneAmbience) {
+        if (_missingAmbiences.has(id)) return;
+        if (navigator.onLine) _missingAmbiences.add(id);
+        _killAmbience();
+        if (STATE.isAdmin) showNotif('Le son associé à cette scène n’est plus disponible.','warning');
+      }
+    });
     return;
   }
   const old = _ambienceEl;
@@ -1346,6 +1403,10 @@ function _syncAmbience(ms) {
 // Le catalogue/état est quand même réinitialisé → les listeners se ré-abonnent
 // proprement, puis la lecture est reconciliée sans redémarrage.
 function _resetMusicState(keepAudio = false) {
+  _musicMount++;
+  _musicReady = _sceneReady = false;
+  _sceneSoundsPromise = null;
+  _missingAmbiences.clear();
   if (!keepAudio) {
     _disarmAutoplayResume();
     _killAudio();
@@ -1373,8 +1434,10 @@ function _setMusicState(patch) {
 }
 
 // ── Sync lecture ────────────────────────────────────────────────────
-function _syncMusicPlayback(ms) {
-  _musicState = ms;
+function _syncMusicPlayback(state) {
+  _musicState = state;
+  _musicReady = true;
+  const ms = _mix();
   _refreshMusicDockTrigger(ms);
   const panel = document.getElementById('vtt-music-panel');
 

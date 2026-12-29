@@ -89,10 +89,17 @@ export function tokenChange(before, after) {
   return changedEpoch && result === 'same' ? 'full' : result;
 }
 
+// Les participants d’un sous-groupe jouent réellement sur leur scène,
+// y compris quand le MJ regarde la scène par défaut.
+export function sharedScene(session, id) {
+  return !!id && (session?.activePageId === id || Object.values(session?.playerPages || {}).includes(id));
+}
+
 // Seuls les pions de rencontre appartiennent à la scène. Les personnages,
 // figurants et PNJ durables restent disponibles dans la distribution.
 export function sceneRemovalPlan(id, pawns, drawings, session) {
-  if (session?.activePageId === id || Object.values(session?.playerPages || {}).includes(id)) {
+  if (Object.hasOwn(session?.combatHolds || {},id)) return {reason:'Reprends ou abandonne le combat suspendu avant de supprimer cette scène.'};
+  if (sharedScene(session,id)) {
     return {reason:'Cette scène est encore partagée avec des joueurs.'};
   }
   const reserve = [], erase = [], art = [];

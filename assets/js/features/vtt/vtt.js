@@ -83,7 +83,7 @@ import {
   fogEditorSetting, fogCoverScene, fogDispose, _refreshWallsBar,
 } from './vtt-fog.js';
 import { openModal, closeModalDirect, confirmModal, promptModal, setModalCloseGuard, clearModalCloseGuard } from '../../shared/modal.js';
-import { _esc, _norm, _searchIncludes, appSplashHtml, normalizeImageUrl, plural } from '../../shared/html.js';
+import { _esc, _norm, _searchIncludes, appSplashHtml, normalizeImageUrl, plural, utf8Length } from '../../shared/html.js';
 import { lsJson } from '../../shared/local-storage.js';
 import { actionKey, assignSlot, assignedSpell, spellKey } from './vtt-command-keys.js';
 import { _spellKeysPath, _spellKeys, _slotOptions, sheetSpellOptions } from './vtt-spell-bindings.js';
@@ -96,8 +96,14 @@ import { VS, aid } from './vtt-state.js';
 import { sameVersion, scenePieces, sharingConflict, versionDrawing, versionId, versionPawn, versionScene } from './vtt-group-scenes.js';
 import { openGroupVersions } from './vtt-group-versions.js';
 import { copySceneEvents, eventKey, initSceneEvents } from './vtt-scene-events.js';
+import { createDecor, copyDecor, decorKey, decorIcon } from './vtt-scene-decor.js';
+import { challengeRoll, validContributor, newChallenge, changeChallenge, challengeSummary } from './vtt-challenge.js';
+import { createChallengePanel } from './vtt-challenge-panel.js';
+import { travelingPlayer, travelAccounts, routeViewers, planArrival, duplicateTraveler } from './vtt-transition.js';
+import { depositLoot } from './vtt-loot-stock.js';
 import { availableReinforcement, changedPassage, temporaryGround, watchedPlayers, fitsZone } from './vtt-event-rules.js';
 import { STAT_META } from '../../shared/char-stats.js';
+import { captureFight, changedVitals, combatHold, frozenPawn, matchFighters, pausePatch, releaseHold, resumeDelta, resumeFight, sameFight } from './vtt-combat-hold.js';
 import { effectRound, effectTurnsLeft, effectIsActive } from './vtt-effect-clock.js';
 import { catalogArmorShift, defenseCaption, caChange, defenseLabelSize } from './vtt-defense.js';
 import { manualEffectTypes, manualTokenEffect, tokenOverridePatch } from './vtt-token-settings.js';
@@ -119,7 +125,7 @@ import {
   _annotCol,
   _annotRef,
 } from './vtt-refs.js';
-import { CELL, CELL_M, TYPE_COLOR, _VTT_RUNE_META, _MS_BONUS_BUFF } from './vtt-constants.js';
+import { CELL, CELL_M, TYPE_COLOR, _VTT_RUNE_META, _MS_BONUS_BUFF, _STAT_KEY } from './vtt-constants.js';
 import { _drawGrid, _loadKonva, _stageToWorld, _renderMapImages, _patchImg, _buildTokenVisual, layoutTokenCaption, _buildAnnotVisual, vttLowFx, setVttLowFx, _stripShadows } from './vtt-render.js';
 import { adjustedEnd, inkHistory, inkReplay, inkStyle, traceMeasure } from './vtt-tracing.js';
 import { fogHasUnlimitedVision, fogVisionRadiusCells, vttCanvasPixelRatio, vttPinchCameraTransform } from './vtt-fog-performance.js';
@@ -128,7 +134,7 @@ import { bindTokenLocator } from './vtt-token-locator.js';
 import { SIGNALS, openSignalWheel, signalChoices, createSignalLayer, createSignalTarget, currentSignal } from './vtt-signals.js';
 import { cancelTableWheel } from './vtt-radial.js';
 import { clearMapReactions, showMapReaction } from './vtt-reactions.js';
-import { playerSceneFeed, gmSceneFeed, sceneForViewer, sceneLayerChanged, tokenChange, tokenVisualChanged, actionSourceChanged, sameCharacterData, combinedStep, sceneRemovalPlan } from './vtt-scene-state.js';
+import { playerSceneFeed, gmSceneFeed, sceneForViewer, sceneLayerChanged, tokenChange, tokenVisualChanged, actionSourceChanged, sameCharacterData, combinedStep, sceneRemovalPlan, sharedScene } from './vtt-scene-state.js';
 import { nextSceneOrder } from './vtt-scene-list.js';
 import { openTableFinder } from './vtt-finder.js';
 import { npcWindow, NPC_BLOCK } from './vtt-npc-window.js';
@@ -212,7 +218,7 @@ import {
 import {
   effectIcon, refreshCreatureReach, refreshSceneRoster, _renderInspector, _renderInspectorSoon, patchMovementReadout, _syncInspectorPopoverGeometry, _vttInsTab, _vttInsFilterConditionPicker,
   _vttInsTogglePicker, _vttInsToggleManage, _vttInsPurge, closeTurnBrief,
-  _vttBuildJetsBody, _vttSkillFilter, _vttSkillFilterClear,
+  _vttBuildJetsBody, _vttSkillFilter, _vttSkillFilterClear, _prepareTokenChecks,
 } from './vtt-inspector.js';
 import {
   _renderLibSection, _resetMapLib, _libFolder, _vttLibToggle, _vttLibOpenFolder, _vttLibNewFolder,
@@ -241,7 +247,7 @@ import {
 } from './vtt-conditions.js';
 import {
   _vttMoveTurnOrder, _vttNextActiveTurn, _vttResetTurn, _vttSetActiveTurn,
-  finishTurnActor, _vttFinishTurn, _vttToggleTurnFlag, _vttToggleCombat, _vttNextRound, _vttSetTurnTimer,
+  finishTurnActor, _vttFinishTurn, _vttToggleTurnFlag, _vttToggleCombat, _vttNextRound, _vttSetTurnTimer, withCombatLock,
 } from './vtt-combat-turns.js';
 import {
   _vttApplyEnchantBuffs, _vttApplyAfflictions, _vttApplyRegeneration,
@@ -299,7 +305,7 @@ import {
 import { spellCostRes } from '../characters/spells-calc.js';
 import { spellSetCostDelta } from '../../shared/spell-system.js';
 import {
-  _musicStateRef, _syncMusicPlayback, _resetMusicState, _closeMusicPanel,
+  _musicStateRef, _syncMusicPlayback, _resetMusicState, _closeMusicPanel, refreshSceneAmbience,
   _refreshMusicDockTrigger,
   _vttToggleMusic, _vttPlaySound,
   _vttPlayPlaylist, _vttMusicNext, _vttMusicPrev, _vttToggleLoop, _vttToggleMusicPause, _vttStopMusic,
@@ -331,7 +337,7 @@ import {
   _vttLootCataBack, _vttLootCataSel, _vttLootCataRar, _vttLootCataAdd,
   _vttLootBasketStep, _vttLootBasketRemove, _vttLootBasketClear, _vttLootBasketSend,
   _vttLootCreatureAll, _vttLootCreatureDraw, _vttLootSetMe,
-  depositEncounterLoot,
+  depositEncounterLoot, encounterLootEntries,
 } from './vtt-loot.js';
 import {
   _vttToggleDice, _vttDiceAddDie, _vttDiceRemoveDie, _vttDiceClear, _vttDiceBonusStep,
@@ -348,7 +354,7 @@ import { _renderWeatherBtn, _applyWeather, _vttWeatherToggle, _vttSetWeather } f
 import { closeBandPanel } from './vtt-band-panel.js';
 import { mountTablePreparation } from './vtt-preparation.js';
 import {
-  disposeTurnClock, _syncRollTurnHints, _renderCombatTracker, _renderCombatTrackerSoon, _vttTrackerFocus, _vttToggleOrderPanel, _vttTurnClockMenu,
+  disposeTurnClock, _syncRollTurnHints, _renderCombatTracker, _renderCombatTrackerSoon, _vttTrackerFocus, _vttToggleOrderPanel, _vttTurnClockMenu, _turnTimerStartMs,
 } from './vtt-combat-tracker.js';
 import {
   _startPresence, _resetPresence, _renderSessionBtn, _renderPresenceCol, _vttSessionMenu, _vttStartCombat,
@@ -1530,13 +1536,16 @@ function _mountCameraBar(container) {
     + button('in','Zoomer',vttSessionDockIcon('plus'))
     + button('fit','Voir toute la scène (0)','<svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-map"/></svg><span>Tout voir</span>')
     + button('center','Recentrer sur mon personnage (X)',_vttToolIcon('center'))
-    + button('grid','Afficher la grille (G)','<svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-layers"/></svg>','aria-pressed="true"');
+    + button('grid','Afficher la grille (G)','<svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-layers"/></svg>','aria-pressed="true"')
+    + (db.training ? '' : button('decor',STATE.isAdmin ? 'Préparer le décor' : 'Interagir ou fouiller les alentours',
+      decorIcon('hand') + '<span>'+(STATE.isAdmin ? 'Décor' : 'Interagir')+'</span>'));
   bar.addEventListener('click',event => {
     const cmd = event.target.closest('button')?.dataset.camera;
     if (cmd === 'fit') _camera?.fit();
     if (cmd === 'actual') _camera?.step(0,1);
     if (cmd === 'center') _vttCenterOnMyToken();
     if (cmd === 'grid') _toggleLocalGrid();
+    if (cmd === 'decor') void _decor?.open();
     if (cmd === 'in' || cmd === 'out') _camera?.step(cmd === 'in' ? 2 : -2);
   });
   const dock = document.getElementById('vtt-play-dock');
@@ -1560,6 +1569,7 @@ function _initCanvas(container) {
   // Le calque d'effets DOM (sceaux/impacts) suit pan + zoom du stage.
   VS.stage.on('xChange yChange scaleXChange scaleYChange', _syncSigilLayer);
   VS.stage.on('scaleXChange', _applyTokenDetailLevel);
+  VS.stage.on('scaleXChange', () => _decor?.zoom());
   VS.stage.on('xChange widthChange heightChange', _rangeLegendLayout);
   VS.stage.on('xChange yChange scaleXChange scaleYChange', () => {
     if (_tipPending || _tokenTooltip?.dataset.tokenId) _hideTokenTooltip();
@@ -1589,6 +1599,7 @@ function _initCanvas(container) {
   };
   VS.layers.bg    = _asLayer(new K.Group({ listening: false }), backLayer);
   VS.layers.map   = _asLayer(new K.Group({ listening: false }), backLayer);
+  VS.layers.decor = _asLayer(new K.Group({ listening: false }), backLayer);
   VS.layers.grid  = new K.Layer({ listening: true });
   VS.layers.draw  = new K.Layer();                     // annotations (entre grille et tokens)
   VS.layers.walls = _asLayer(new K.Group({ listening: true }), frontLayer);  // murs/portes/fenêtres/lumières
@@ -1599,7 +1610,7 @@ function _initCanvas(container) {
   // Aides de placement (lumière posée…) : au-dessus du brouillard et des décors,
   // sinon les cases à choisir disparaissent justement dans les zones sombres.
   VS.layers.overlay = _asLayer(new K.Group({ listening: true }), frontLayer);
-  backLayer.add(VS.layers.bg, VS.layers.map);
+  backLayer.add(VS.layers.bg, VS.layers.map, VS.layers.decor);
   if (STATE.isAdmin) {
     frontLayer.add(VS.layers.fog, VS.layers.walls, VS.layers.mapFg, VS.layers.ping, VS.layers.overlay);
   } else {
@@ -1856,6 +1867,7 @@ function _initCanvas(container) {
     }
     if (_selfCtx) return;
     if (_zoneCtx) { _zoneClickAction(_mapWorldPoint(e)); return; }
+    if (VS.tool === 'select' && (e.evt.button ?? 0) === 0 && _decor?.pick(_mapWorldPoint(e))) return;
     _deselect(); _deselectAnnot();
   });
 
@@ -3042,6 +3054,7 @@ function _patchShapeImpl(id, syncVitals) {
 // nécessairement produire de nouvel événement sur la collection des pions.
 function _syncPlayerSight() {
   _checkPlayerSelection();
+  _decor?.sight();
   const id = _notebook?.tokenId;
   if (id) {
     const pawn = VS.tokens[id];
@@ -4394,6 +4407,7 @@ function _showMoveRange(t) {
   const chooseMove = async (cell, event) => {
     if (_zoneCtx) { event.cancelBubble=true; _zoneClickAction(_mapWorldPoint(event)); return; }
     if (_mtCtx) { event.cancelBubble=true; return; }
+    if (_decor?.pick(_mapWorldPoint(event))) return;
     const touch = event.type === 'tap' || event.evt?.pointerType === 'touch';
     const key = `${cell.c},${cell.r}`;
     if (cell.kind === 'blocked') {
@@ -6513,7 +6527,7 @@ export async function _vttApplyBeastAuras(round = 0, failures, note, onTable) {
   const notifs = [];
   for (const id of Object.keys(VS.tokens)) {
     const owner = VS.tokens[id]?.data;
-    if (!owner?.beastId) continue;
+    if (!owner?.beastId || frozenPawn(VS.session,owner)) continue;
     for (const au of activeAuras(owner, VS.bestiary?.[owner.beastId], round)) {
       if (onTable && !onTable()) return notifs;
       notifs.push(...await _vttBeastAoe(owner, au, round, { damageSave: false, label: 'aura', icon: '🔥', failures, note, onTable }));
@@ -11294,6 +11308,7 @@ function _syncTerrains(nextTurn = false) {
 // l’entrée avant son arrivée : il faut encore savoir qu’il s’agissait d’un mur.
 export function _vttExpireSpellZones(round) {
   if (!STATE.isAdmin && !db.training) return;
+  if (combatHold(VS.session,VS.activePage?.id)) return;
   for (const [id, e] of Object.entries(_annotations)) {
     const d = e?.data;
     if (d?.type === 'spellzone' && d.expiresAtRound != null && round > d.expiresAtRound) {
@@ -15086,6 +15101,10 @@ function _leaveSceneActions() {
 // Réabonnement limité à la scène visible et à la réserve.
 export function _vttPageChanged() {
   _leaveSceneActions();
+  _refreshHoldButton();
+  _challenge?.refresh();
+  _applySceneAtmosphere();
+  _decor?.scene();
   _closeTableTools();
   _showSceneState('');
   _camera?.scene(VS.activePage);
@@ -15101,6 +15120,18 @@ function _initListeners() {
   if (!aid()) return;
   if (!db.training) VS.unsubs.push(startLinkHealth(document.getElementById('vtt-link-health')));
   _confirmedEventSession = false;
+  if (!db.training) {
+    _initDecor();
+    const challenge = _challenge = createChallengePanel({
+      VS, aid, dims:_tokenDims, logs:() => _chatMsgs, commit:_commitChallenge,
+      name:t => tokenDisplayName(t), preview:(t,s) => _prepareTokenChecks(t)(_STAT_KEY[s.stat] || '',s.name),
+      roll:(skill,id,ticket) => _vttRollSkill(skill.name,skill.stat,id,'skill',null,null,ticket),
+    });
+    VS.unsubs.push(() => {
+      challenge.stop();
+      if (_challenge === challenge) _challenge = null;
+    });
+  }
   if (STATE.isAdmin && !db.training) {
     const events = _sceneEvents = initSceneEvents({
       context:_eventScope, board:_eventBoard, apply:_applySceneEvent,
@@ -15133,6 +15164,10 @@ function _initListeners() {
       if (VS.activePage) {
         _leaveSceneActions();
         VS.activePage = null;
+        _renderWeatherBtn();
+        _applyWeather();
+        _challenge?.refresh();
+        _decor?.scene();
         disposeGmPlan();
         VS.layers.walls?.destroyChildren();
         _deselect();
@@ -15140,6 +15175,7 @@ function _initListeners() {
         _rebindSceneSubscriptions?.();
         _renderCombatTracker();
       }
+      if (!db.training) refreshSceneAmbience(next.status !== 'loading');
     }
     _renderPageTabs();
   }
@@ -15185,12 +15221,15 @@ function _initListeners() {
     if (STATE.isAdmin && snap.metadata.fromCache && !snap.exists()) return;
     VS.session=snap.exists()?snap.data():{};
     const nowConfirmed = !snap.metadata.fromCache && !snap.metadata.hasPendingWrites;
-    if (snap.metadata.fromCache) _sceneEvents?.disconnect();
-    const recheck = !_confirmedEventSession || previousSession?.activePageId !== VS.session.activePageId
+    if (snap.metadata.fromCache) { _sceneEvents?.disconnect(); _decor?.reset(); }
+    const routesChanged = !sameCharacterData(previousSession?.playerPages,VS.session.playerPages);
+    const recheck = !_confirmedEventSession || routesChanged || previousSession?.activePageId !== VS.session.activePageId
       || previousCombatActive !== !!VS.session.combat?.active || previousRound !== (VS.session.combat?.round ?? 0);
     _confirmedEventSession = nowConfirmed;
-    if (nowConfirmed && recheck) _sceneEvents?.update();
+    if (nowConfirmed && recheck) { _sceneEvents?.update(); _decor?.observe(); }
     directSession(VS.session);
+    _challenge?.refresh();
+    if (routesChanged) _decor?.scene();
     if (snap.metadata.hasPendingWrites && VS.session.combat?.active && !VS.session.combat.turnStartedAt) {
       // Ne pas ressauter à l'ancien temps pendant la confirmation de Reprendre.
       VS.session.combat.turnStartedAt = snap.data({serverTimestamps:'estimate'}).combat?.turnStartedAt ?? null;
@@ -15222,7 +15261,14 @@ function _initListeners() {
       if (STATE.isAdmin && _distributionOpen) _renderTraySoon();
     }
     _renderSessionBtn(true);
+    _refreshHoldButton();
     if (!!previousSession?.live !== !!VS.session.live) _renderPageTabs();
+    // Au retour du MJ, un combat suspendu fournit une scène de départ :
+    // ne pas charger tout le catalogue lorsque la pellicule est repliée.
+    if (STATE.isAdmin && !sessionReady && !startingScene && !VS.session.activePageId && !VS.activePage) {
+      startingScene = Object.entries(VS.session.combatHolds || {})
+        .sort(([,a],[,b]) => (b?.at || 0)-(a?.at || 0))[0]?.[0];
+    }
     sessionReady = true;
     if (STATE.isAdmin && !snap.metadata.fromCache && VS.session.shortRest?.vote) {
       _playerReserve?.request();
@@ -15230,7 +15276,7 @@ function _initListeners() {
     _hostDirectTable();
     if (playerPages) playerPages.sync(VS.session, STATE.user?.uid);
     else {
-      _gmScenes?.sync(requestedScene || VS.session.activePageId);
+      _gmScenes?.sync(requestedScene || VS.session.activePageId || startingScene);
       syncScene();
     }
     _renderTimer();
@@ -15251,10 +15297,20 @@ function _initListeners() {
   function updateScene(page) {
     VS.pages[page.id] = page;
     if (VS.activePage?.id !== page.id || VS.activePage === page) return;
+    const previous = VS.activePage;
     const backdropChanged = sceneLayerChanged(VS.activePage.backgroundImages, page.backgroundImages);
     const wallsChanged = sceneLayerChanged(VS.activePage.walls, page.walls);
+    const decorChanged = sceneLayerChanged(VS.activePage.decor, page.decor);
+    const atmosphereChanged = !sameCharacterData(VS.activePage.atmosphere,page.atmosphere);
     const dimensionsChanged = VS.activePage.cols !== page.cols || VS.activePage.rows !== page.rows;
     VS.activePage = page;
+    if (atmosphereChanged) _applySceneAtmosphere();
+    _challenge?.refresh();
+    if (dimensionsChanged || decorChanged) _decor?.scene();
+    // Un jet validé ou un changement d’ambiance ne doivent pas reconstruire
+    // l’éclairage. Rester prudent si le même instantané modifie aussi la carte.
+    const mapOptions = ({backgroundImages:_images,walls:_walls,challenge:_score,atmosphere:_weather,decor:_decor,...other}) => other;
+    if (!backdropChanged && !wallsChanged && !dimensionsChanged && sameCharacterData(mapOptions(previous),mapOptions(page))) return;
     if (dimensionsChanged) { _camera?.scene(VS.activePage); _drawGrid(); }
     _syncPlayerAnnotClip();
     if (backdropChanged) _renderMapImages(_MAP_IMG_DEPS);
@@ -15339,6 +15395,7 @@ function _initListeners() {
 
     VS.characters = next;
     _vttRefreshChatPortraits();
+    _challenge?.refreshActors();
     if (!STATE.isAdmin && (!wasReady || changed.size)) _refreshMyTeam();
     _syncLiveResolution();
     refreshBastionSessionGoldReminder(VS.session, Object.values(next));
@@ -15899,14 +15956,15 @@ function _initListeners() {
       const firstPawns = STATE.isAdmin && key === 'pawns' && !snapshots.pawns;
       if (snap.metadata?.fromCache) {
         restoring.add(key);
-        if (key === 'pawns') _sceneEvents?.disconnect();
+        if (key === 'pawns') { _sceneEvents?.disconnect(); _decor?.reset(); }
       } else if (!snap.metadata?.hasPendingWrites && restoring.delete(key)) {
         snap = restoredScene(snap, key === 'art' ? _annotations : VS.tokens,
           d => d.pageId === pageId || (key === 'pawns' && !STATE.isAdmin && inBaseScope(d)));
       }
       if (STATE.isAdmin) snapshots[key] = snap.metadata?.fromCache || snap.metadata?.hasPendingWrites ? null : snap;
       if (key !== 'art' || snap.docChanges().length) render(snap);
-      if (key === 'pawns' && snapshots.pawns) _sceneEvents?.update();
+      if (key === 'pawns') _challenge?.refreshActors();
+      if (key === 'pawns' && snapshots.pawns) { _sceneEvents?.update(); _decor?.observe(); }
       if (firstPawns && snapshots.pawns && !_playerReserve?.open) _onlinePlayers?.schedule();
       if (firstPawns) _resumeCreatureSheet();
     };
@@ -15943,10 +16001,11 @@ function _initListeners() {
         ? sharedPawns.bind(pageId, listen, (snap, replay) => {
           if (snapshots !== _sceneSnapshots) return;
           snapshots.pawns = snap.metadata?.fromCache || snap.metadata?.hasPendingWrites ? null : snap;
-          if (snap.metadata?.fromCache) _sceneEvents?.disconnect();
+          if (snap.metadata?.fromCache) { _sceneEvents?.disconnect(); _decor?.reset(); }
           if (replay) receive(snap, true);
+          _challenge?.refreshActors();
           // La réserve mutualisée remplace le flux de scène pendant une partie.
-          if (snapshots.pawns) _sceneEvents?.update();
+          if (snapshots.pawns) { _sceneEvents?.update(); _decor?.observe(); }
           _resumeCreatureSheet();
         })
         : directPawns(pageId, listen, deliver));
@@ -17591,6 +17650,7 @@ async function _vttDeletePage(id) {
     if (plan.reason) return showNotif(plan.reason, 'info');
     const label = VS.pages[id].name || 'Sans nom';
     const localEvents = eventKey({adventure,uid:STATE.user?.uid,pageId:id,instance:VS.pages[id].sceneVersion?.instance});
+    const localDecor = decorKey({adventure,uid:STATE.user?.uid,pageId:id,instance:VS.pages[id].sceneVersion?.instance});
     const copies = Object.values(VS.pages).filter(p => p.sceneVersion?.sourceId === id);
     const details = [
       copies.length && 'Les versions de groupe resteront jouables, mais tu ne pourras plus créer de version à partir de ce modèle.',
@@ -17633,6 +17693,8 @@ async function _vttDeletePage(id) {
     if (!removed) showNotif('Suppression annulée : le contenu ou le partage de la scène a changé.', 'warning');
     else {
       lsJson.remove(localEvents);
+      lsJson.remove(localDecor);
+      lsJson.remove(localDecor+':crossings');
       showNotif(`Scène « ${label} » supprimée.`, 'success');
     }
   } catch (err) {
@@ -17641,14 +17703,519 @@ async function _vttDeletePage(id) {
   }
 }
 
+// Une seule sauvegarde par scène. Le document de séance ne porte qu’un index
+// léger ; aucun abonnement aux archives ni copie des données de fiche.
+function _heldPlacement(pageId,tokens) {
+  if (!combatHold(VS.session,pageId) && !tokens.some(t=>frozenPawn(VS.session,t))) return false;
+  showNotif('Un pion appartient à un combat suspendu. Reprends ou abandonne ce combat avant de le déplacer.', 'info');
+  return true;
+}
+
+function _refreshHoldButton() {
+  const button = document.getElementById('vtt-combat-btn');
+  if (!button || !STATE.isAdmin || db.training) return;
+  const hold = combatHold(VS.session,VS.activePage?.id);
+  const title = hold ? `Reprendre le combat · Round ${hold.round}` : 'Lancer le combat';
+  if (hold || button.dataset.vttFn === '_vttResumeFight') {
+    button.dataset.vttFn = hold ? '_vttResumeFight' : '_vttStartCombat';
+    button.setAttribute('aria-label',title);
+    button.title = title;
+    button.classList.toggle('is-held',!!hold);
+    const label = button.querySelector('span');
+    const text = hold ? `Reprendre · R${hold.round}` : '<span>Lancer le </span>combat';
+    if (label && label.innerHTML !== text) label.innerHTML = text;
+    if (button.nextElementSibling) button.nextElementSibling.hidden = !!hold;
+  }
+}
+
+function _fightScope() {
+  const page = VS.activePage, scope = aid(), revision = _tableRevision, uid = STATE.user?.uid;
+  if (!page || !scope || !uid || !STATE.isAdmin || db.training) return null;
+  const current = () => STATE.isAdmin && STATE.user?.uid === uid && aid() === scope &&
+    _tableRevision === revision && STATE.currentPage === 'vtt' && VS.activePage?.id === page.id;
+  const ready = () => current() && _confirmedEventSession && _sceneBoundPageId === page.id &&
+    _sceneSnapshots?.pawns && _sceneSnapshots.art && !_keyboardOptimisticMoves.size && !_keyboardFlushRunning;
+  const rows = key => _sceneSnapshots[key].docs.map(d=>({...d.data(),id:d.id})).filter(t=>t.pageId===page.id);
+  return {page, current, ready, rows};
+}
+
+const _holdChanged = () => _versionError('La scène ou le combat a changé. Vérifie la table et réessaie.');
+function _fightTransition(ctx,run) {
+  return withCombatLock(async () => {
+    try {
+      if (!ctx.ready()) throw _versionError('Attends la synchronisation des pions et du décor, puis réessaie.');
+      await run();
+    } catch (error) {
+      console.warn('[vtt] suspension / reprise',error);
+      if (ctx.current()) showNotif(error.userMessage || 'Impossible de modifier le combat. Vérifie ta connexion.', 'warning');
+    }
+  });
+}
+
+async function _vttPauseFight() {
+  const ctx = _fightScope();
+  if (!ctx || !VS.session?.combat?.active) return;
+  const {page} = ctx, before = VS.session;
+  if (before.activePageId !== page.id) return showNotif('Rejoins la scène partagée avant de suspendre son combat.','info');
+  if (!await confirmModal(`<b>${_esc(page.name || 'Scène')} · Round ${before.combat.round}</b><br>La carte sera retirée du partage. Les tours, les actions et les effets seront conservés.${before.live ? ' La séance restera ouverte.' : ''}`,
+    {title:'Suspendre le combat ?',confirmLabel:'Suspendre',cancelLabel:'Continuer à jouer',danger:false,compact:true}) || !ctx.current()) return;
+  return _fightTransition(ctx,async () => {
+    const id = 'fight-' + randomId(), ref = doc(db,`adventures/${aid()}/vtt/${id}`);
+    const sessionRef = _sesRef(), pageRef = _pgRef(page.id);
+    await runTransaction(db,async tx => {
+      const [session,scene] = await Promise.all([tx.get(sessionRef),tx.get(pageRef)]);
+      const s = session.data();
+      if (!ctx.ready() || !scene.exists() || !sameFight(s?.combat,before.combat) ||
+          s.statsSessionKey !== before.statsSessionKey || s.live !== before.live) throw _holdChanged();
+      const saved = captureFight({session:s,page:{...scene.data(),id:page.id},tokens:ctx.rows('pawns'),
+        drawings:ctx.rows('art'),firstSeen:_turnTimerStartMs,vitals:_fightVitals});
+      if (!saved) throw _holdChanged();
+      if (saved.members.length + saved.zones.length > 400 || utf8Length(JSON.stringify(saved)) > 720000) {
+        throw _versionError('Trop de pions ou d’effets pour une sauvegarde complète. Le combat continue.');
+      }
+      tx.set(ref,saved);
+      tx.update(sessionRef,pausePatch(s,saved,id));
+    });
+    if (!ctx.current()) return;
+    VS.roundReport = null;
+    _leaveSceneActions();
+    _deselect();
+    showNotif('Combat suspendu. Reviens sur cette scène pour le reprendre.','success');
+  });
+}
+
+function _fightVitals(t,sheet) {
+  if (t.characterId) {
+    const c = sheet || VS.characters[t.characterId];
+    return c ? {hp:c.hp ?? calcPVMax(c),pm:_charPmCur(c),garde:_charGardeCur(c)} : null;
+  }
+  const npc = sheet || VS.npcs[t.npcId];
+  if (!npc) return null;
+  const profile = {...npc,niveau:Math.max(1,parseInt(npc.niveau,10) || 1),
+    pvBase:_numOr(npc.pvBase,_numOr(npc.pv,20)),statsBonus:computeEquipStatsBonus(npc.equipement || {})};
+  return {hp:npc.hp ?? calcPVMax(profile),pm:npc.pmCurrent ?? calcPMMax(profile)};
+}
+
+async function _vttResumeFight(intent) {
+  const ctx = _fightScope();
+  if (!ctx) return;
+  const {page} = ctx, before = VS.session;
+  const hold = combatHold(before,page.id), abandon = intent === 'discard';
+  if (!hold || !/^fight-[\w-]+$/.test(hold.id)) return;
+  if (typeof intent === 'string') await _vttOpenSceneFromPopover(page.id);
+  if (before.combat?.active && !abandon) return showNotif('Termine ou suspends d’abord le combat en cours.', 'info');
+  const ref = doc(db,`adventures/${aid()}/vtt/${hold.id}`), sessionRef = _sesRef(), pageRef = _pgRef(page.id);
+  return _fightTransition(ctx,async () => {
+    const saved = (await getDoc(ref)).data();
+    if (!ctx.ready()) throw _holdChanged();
+    const matching = matchFighters(saved,VS.activePage,ctx.rows('pawns'),ctx.rows('art'));
+    if (!matching && !abandon) throw _versionError('Sauvegarde introuvable. Vérifie la connexion ou abandonne la suspension depuis le menu de la scène.');
+    const mismatch = s => saved?.groupId && s?.live && s.sessionContext?.groupId &&
+      (s.sessionContext.groupId !== saved.groupId || (saved.missionId && s.sessionContext.missionId && s.sessionContext.missionId !== saved.missionId));
+    if (!abandon && mismatch(before)) throw _versionError('Cette sauvegarde appartient à un autre groupe. Termine la séance active avant de la reprendre.');
+    const differences = abandon ? [] : changedVitals(matching.members,_fightVitals);
+    const resources = differences.length ? `<div class="vtt-hold-vitals">
+      <b>Fiches modifiées depuis la pause</b><small>Coche uniquement les fiches à rétablir. Valeur actuelle → valeur sauvegardée.</small>
+      ${differences.map(({id,characterId,npcId,values},i) => {
+        const name = (characterId ? VS.characters[characterId]?.nom : VS.npcs[npcId]?.nom) || VS.tokens[id]?.data?.name || 'Pion';
+        const text = Object.entries(values).map(([field,v]) =>
+          `${({hp:'PV',pm:'PM',garde:'Garde'})[field]} ${v.now} → ${v.saved}`).join(' · ');
+        return `<label><input type="checkbox" data-vitals="${i}" data-no-dirty-guard><span>${_esc(name)}<small>${text}</small></span></label>`;
+      }).join('')}</div>` : '';
+    const title = `<b>${_esc(page.name || 'Scène')} · Round ${hold.round}</b>`;
+    const message = abandon
+      ? 'Les positions et les fiches actuelles resteront intactes. L’ordre, les actions et les durées sauvegardés seront perdus.'
+      : `${plural(matching.members.length,'pion')} · ${plural(matching.zones.length,'zone')}${saved.group ? ' · '+_esc(saved.group) : ''}<br>
+        ${Object.keys(before.playerPages || {}).length
+          ? 'Le groupe principal rejoindra la scène. Les autres conserveront leur carte avec le même compteur de tours.'
+          : 'Les joueurs rejoindront la scène.'} Les positions, actions et effets seront rétablis. Le chrono attendra ton signal.
+        ${matching.missing || matching.missingZones ? `<br><b>Éléments absents ou déplacés, non restaurés : ${plural(matching.missing,'pion')} et ${plural(matching.missingZones,'zone')}.</b>` : ''}
+        ${before.live ? '' : '<br>La séance ne sera pas démarrée automatiquement.'}`;
+    const answer = confirmModal(title+'<br>'+message+resources,{title:abandon?'Abandonner la sauvegarde ?':'Reprendre le combat ?',
+      confirmLabel:abandon?'Abandonner':'Reprendre et partager',cancelLabel:'Annuler',compact:true,danger:abandon});
+    const choices = [...document.querySelectorAll('#cm-message .vtt-hold-vitals input[data-vitals]')];
+    if (!await answer) return;
+    if (!ctx.ready()) throw _holdChanged();
+    const restore = choices.filter(el => el.checked).map(el => differences[Number(el.dataset.vitals)]);
+    await runTransaction(db,async tx => {
+      const [session,scene,archive] = await Promise.all([tx.get(sessionRef),tx.get(pageRef),tx.get(ref)]);
+      const s = session.data();
+      if (!ctx.ready() || !scene.exists() || combatHold(s,page.id)?.id !== hold.id ||
+          !sameJsonData(jsonClone(saved),jsonClone(archive.data()))) throw _holdChanged();
+      if (abandon) {
+        tx.update(sessionRef,releaseHold(s,page.id));
+        tx.delete(ref);
+        return;
+      }
+      if (s.combat?.active || mismatch(s) || s.live !== before.live || s.statsSessionKey !== before.statsSessionKey ||
+          s.activePageId !== before.activePageId || !sameCharacterData(s.playerPages || {},before.playerPages || {}) ||
+          !sameFight(s.combat,before.combat)) throw _holdChanged();
+      const resolved = resumeFight(s,saved,matching);
+      if (!resolved) throw _holdChanged();
+      // Vérifier l’identité des pions, mais ne réécrire que les différences.
+      // Aucun « set » ne recrée une créature ou une zone supprimée entre-temps.
+      const collect = async (rows,makeRef) => Promise.all(rows.map(async ({id})=>{
+        const snap = await tx.get(makeRef(id));
+        if (!snap.exists()) throw _holdChanged();
+        return {...snap.data(),id};
+      }));
+      if (resolved.members.length + resolved.zones.length + restore.length > 490) throw _versionError('Trop de fiches choisies pour une seule reprise.');
+      const sheets = restore.map(t => t.characterId ? _chrRef(t.characterId) : _npcRef(t.npcId));
+      const [tokens,zones,profiles] = await Promise.all([collect(resolved.members,_tokRef),collect(resolved.zones,_annotRef),
+        Promise.all(sheets.map(ref => tx.get(ref)))]);
+      const checked = matchFighters(saved,{...scene.data(),id:page.id},tokens,zones);
+      if (!ctx.current() || checked?.members.length !== resolved.members.length || checked.zones.length !== resolved.zones.length) throw _holdChanged();
+      const npcHp = new Map();
+      profiles.forEach((snap,i) => {
+        const choice = restore[i];
+        if (!snap.exists()) throw _holdChanged();
+        const fresh = _fightVitals(choice,snap.data()), patch = {};
+        for (const [field,v] of Object.entries(choice.values)) {
+          if (fresh[field] !== v.now) throw _versionError('Une fiche vient de changer. Vérifie ses valeurs avant de reprendre.');
+          if (field === 'pm') Object.assign(patch,choice.characterId ? _charPmPatch(v.saved) : {pmCurrent:v.saved});
+          else patch[field] = v.saved;
+        }
+        if (choice.npcId && patch.hp != null) npcHp.set(choice.npcId,patch.hp);
+        tx.update(sheets[i],patch);
+      });
+      for (const [i,{id,patch}] of resolved.members.entries()) {
+        const t = tokens[i];
+        if (t.npcId) {
+          const hp = npcHp.get(t.npcId) ?? _fightVitals(t)?.hp;
+          const down = hp != null && _downedConditionsFor({...t,...patch},hp);
+          if (down) patch.conditions = down;
+        }
+        const delta = resumeDelta(t,patch);
+        if (Object.keys(delta).length) tx.update(_tokRef(id),delta);
+      }
+      for (const {id,patch} of resolved.zones) tx.update(_annotRef(id),patch);
+      tx.update(sessionRef,resolved.session);
+      tx.delete(ref);
+    });
+    if (!ctx.current()) return;
+    VS.roundReport = null;
+    _refreshHoldButton();
+    showNotif(abandon ? 'Sauvegarde abandonnée.' : `Combat repris au round ${hold.round}. Chrono en pause.`,'success');
+  });
+}
+
 let _sceneEvents = null;
 let _confirmedEventSession = false;
+
+function _applySceneAtmosphere() {
+  if (db.training) return;
+  _renderWeatherBtn();
+  _applyWeather();
+  refreshSceneAmbience();
+}
+
+async function _vttAtmosphere(id) {
+  const pageId = typeof id === 'string' ? id : VS.activePage?.id;
+  if (!STATE.isAdmin || db.training || !VS.pages[pageId]) return;
+  const adventure = aid(), revision = _tableRevision;
+  const current = () => STATE.isAdmin && adventure === aid() && revision === _tableRevision &&
+    STATE.currentPage === 'vtt' && !!VS.pages[pageId];
+  closeBandPanel();
+  _closeMusicPanel();
+  await _vttOpenSceneFromPopover(VS.activePage?.id);
+  const {openAtmosphere} = await import('./vtt-atmosphere-panel.js');
+  if (current()) openAtmosphere(VS.pages[pageId],current);
+}
+
+let _challenge = null;
+function _vttChallengeFromLog(id) {
+  const tag = _chatMsgs.find(msg => msg.id === id)?.challengeAttempt;
+  const page = VS.activePage;
+  if (!tag || !page?.challenge || tag.pageId !== page.id || tag.id !== page.challenge.id ||
+      tag.instance !== (page.sceneVersion?.instance || '')) {
+    return showNotif('Ce défi n’est plus actif sur cette scène.','info');
+  }
+  return _challenge?.open();
+}
+async function _vttChallenge(id) {
+  if (typeof id === 'string') {
+    if (!STATE.isAdmin || id !== VS.activePage?.id) return;
+    await _vttOpenSceneFromPopover(id);
+    if (id !== VS.activePage?.id) return;
+  }
+  return _challenge?.open();
+}
+
+// Les joueurs ne modifient jamais la scène. Un point issu du journal et le
+// verdict sur son jet sont indivisibles, même avec deux fenêtres de régie.
+async function _commitChallenge(action,current) {
+  const ctx = _eventScope();
+  const changed = () => _versionError('Le défi ou la scène a changé. Vérifie le score.');
+  if (!ctx || !current()) throw changed();
+  const {pageId,instance} = ctx, before = VS.activePage.challenge;
+  const sessionRef = _sesRef(), pageRef = _pgRef(pageId);
+  const review = action.kind === 'count' || action.kind === 'ignore';
+  const id = review ? action.logId : action.kind === 'undo' ? before?.steps.at(-1)?.logId : null;
+  if ((id || review) && (typeof id !== 'string' || !id || id.includes('/'))) throw changed();
+  const logRef = id && doc(_logCol(),id);
+  const summaryRef = action.kind === 'close' && doc(_logCol());
+  return runTransaction(db,async tx => {
+    const [page,session,log] = await Promise.all([tx.get(pageRef),tx.get(sessionRef),logRef ? tx.get(logRef) : null]);
+    const s = session.data();
+    if (!current() || !page.exists() || page.data().sceneVersion?.instance !== instance ||
+        !sharedScene(s,pageId) || combatHold(s,pageId)) throw changed();
+    const scene = {...page.data(),id:pageId};
+    const c = scene.challenge;
+    if (c?.id !== before?.id || c?.revision !== before?.revision) throw changed();
+    if (action.kind === 'start') {
+      const fresh = newChallenge(action);
+      if (c || !fresh) throw changed();
+      tx.update(pageRef,{challenge:fresh});
+      return;
+    }
+    if (!c) throw changed();
+    if (summaryRef) {
+      tx.set(summaryRef,{type:'chat',text:challengeSummary(c),authorId:ctx.uid,authorName:'MJ',
+        isAdmin:true,createdAt:serverTimestamp()});
+      tx.update(pageRef,{challenge:null});
+      return;
+    }
+    let roll;
+    if (review) {
+      const msg = {...log.data(),id};
+      roll = challengeRoll(scene,msg,VS.diceSkills);
+      if (!roll || !sameCharacterData(roll,action.roll) || msg.tokenId !== action.tokenId ||
+          msg.authorId !== action.authorId || typeof msg.tokenId !== 'string' || msg.tokenId.includes('/')) throw changed();
+      if (action.kind === 'count') {
+        const pawn = await tx.get(_tokRef(msg.tokenId));
+        const actor = {...pawn.data(),id:msg.tokenId};
+        if (!pawn.exists() || !validContributor(msg,actor,scene,VS.characters,_tokenDims(actor))) {
+          throw _versionError('Le personnage a quitté la scène ou changé de joueur. Utilise un point manuel si nécessaire.');
+        }
+      }
+    } else if (log?.exists() && log.data().challengeAttempt?.id !== c.id) throw changed();
+    const result = changeChallenge(c,action,roll);
+    if (!result || !current()) throw changed();
+    if (log?.exists() && result.decision) tx.update(logRef,{challengeDecision:result.decision});
+    if (result.next !== c) tx.update(pageRef,{challenge:result.next});
+  });
+}
+
+let _decor = null;
+function _initDecor() {
+  const instance = _decor = createDecor({
+    VS, aid, dims:_tokenDims, premium:_vttAdvancedPremium, catalog:_requestSceneCatalog,
+    seen:p => fogTokenVisible(VS.activePage,{...p,visible:true,pageId:VS.activePage?.id},
+      {getAttr:() => 1},STATE.isAdmin) && !(STATE.isAdmin && p.hidden && fogTestingSight()),
+    board:() => _eventScope()?.ready ? _eventBoard([{type:'zone'}]) : null,
+    place:(point,done) => _startRegiePlacement({kind:'eventZone',label:point.title || 'Élément du décor',
+      zone:{col:point.col,row:point.row,w:1,h:1},done}),
+    center:(x,y) => _camera?.center(x,y,Math.max(1,VS.stage.scaleX())),
+    logs:() => _chatMsgs, request:_requestDecor, commit:_commitDecor, share:_switchPage,
+  });
+  VS.unsubs.push(() => {
+    instance.stop();
+    if (_decor === instance) _decor = null;
+  });
+}
+
+async function _vttSceneDecor(id) {
+  if (!_eventScope() || id !== VS.activePage.id) return;
+  await _vttOpenSceneFromPopover(id);
+  if (VS.activePage?.id === id) return _decor?.open();
+}
+
+function _vttResolveDecor(id) {
+  if (STATE.isAdmin && typeof id === 'string') return _decor?.open(null,id);
+}
+
+function _requestDecor(decorRequest,actor,check) {
+  if (check) return _vttRollSkill(check.name,check.stat,actor.id,'skill',null,decorRequest);
+  return _vttPublishOptimisticLog({
+    type:'chat', authorId:STATE.user.uid, authorName:STATE.profile?.pseudo || STATE.user.displayName || 'Joueur',
+    text:actor.name+' · '+(decorRequest.label || 'Fouiller les alentours'),
+    ..._vttLogTargetFields(actor),decorRequest,createdAt:serverTimestamp(),
+  },{errorMessage:'Impossible d’envoyer la demande au MJ.'});
+}
+
+async function _travelBoard(pageId,session) {
+  const local = _sceneBoundPageId === pageId ? _sceneSnapshots : null;
+  const [pawns,walls] = await Promise.all([
+    local?.pawns || getDocsFromServer(query(_toksCol(),where('pageId','==',pageId),limit(MAX_SCENE_ENTRIES+1))),
+    local?.art || getDocsFromServer(query(_annotCol(),where('pageId','==',pageId),where('terrain','==','wall'),limit(MAX_SCENE_ENTRIES+1))),
+  ]);
+  if (pawns.docs.length > MAX_SCENE_ENTRIES || walls.docs.length > MAX_SCENE_ENTRIES) {
+    throw _versionError('Scène trop chargée pour garantir une arrivée libre.');
+  }
+  const occupied = pawns.docs.map(row => {
+    const t = row.data();
+    return {col:t.col,row:t.row,..._tokenDims(t),characterId:t.characterId};
+  });
+  const terrain = terrainScene(walls.docs.map(row => row.data()).filter(t => t.terrain === 'wall'),
+    pageId,effectRound(session?.combat),CELL);
+  for (const key of terrain.solid) {
+    const [col,row] = key.split(':').map(Number);
+    occupied.push({col,row});
+  }
+  return occupied;
+}
+
+function _travelPiece(t,session,msg) {
+  const accounts = travelAccounts(t,VS.characters,msg).filter(uid =>
+    (session.playerPages?.[uid] || session.activePageId) === t.pageId);
+  const names = tokenPlayerNames(t,VS.characters,STATE.adventure,VS.presence);
+  return {id:t.id,pageId:t.pageId,col:t.col,row:t.row,characterId:t.characterId || null,..._tokenDims(t),
+    name:tokenDisplayName(t),accounts,label:accounts.map(uid => STATE.adventure?.memberProfiles?.[uid]?.pseudo ||
+      VS.presence?.[uid]?.pseudo || (uid === t.ownerId ? names.owner : names.active) || 'Joueur').join(' · ') || 'Sans joueur sur cette scène'};
+}
+
+// Rassembler ne nécessite pas de charger la réserve, les pions ennemis ou
+// les dessins des autres scènes, uniquement les PJ des scènes partagées.
+async function _movingParty(session,pageId,reunite) {
+  if (!reunite) {
+    if (!_sceneSnapshots?.pawns || _sceneBoundPageId !== pageId) throw _versionError('Attends la synchronisation des pions.');
+    return _sceneSnapshots.pawns.docs;
+  }
+  const sources = [...new Set([session.activePageId,...Object.values(session.playerPages || {})])]
+    .filter(id => id && id !== pageId);
+  const docs = [];
+  while (sources.length) {
+    const group = await getDocsFromServer(query(_toksCol(),where('type','==','player'),
+      where('pageId','in',sources.splice(0,30)),limit(MAX_SCENE_ENTRIES+1)));
+    docs.push(...group.docs);
+    if (docs.length > MAX_SCENE_ENTRIES) throw _versionError('Trop de pions à réunir ensemble.');
+  }
+  return docs;
+}
+async function _prepareTravel({page,from,origin,msg,current,reunite}) {
+  const session = VS.session;
+  if (session?.combat?.active || combatHold(session,page.id)) throw _versionError('Termine le combat ou reprends la scène avant le transfert.');
+  const actorId = msg?.decorRequest.actorId;
+  const [roster,occupied,{confirmTravel}] = await Promise.all([
+    _movingParty(session,from,reunite),_travelBoard(page.id,session),import('./vtt-transition-panel.js'),
+  ]);
+  if (!current()) throw _holdChanged();
+  // Après une reconnexion le MJ peut n’avoir chargé que la scène principale.
+  // Ne lire que les dimensions des scènes manquantes contenant un PJ.
+  const sources = new Map();
+  const missing = [...new Set(roster.map(row => row.data().pageId))].filter(id => id &&
+    sharedScene(session,id) && !VS.pages[id]);
+  await Promise.all(missing.map(async id => {
+    const snapshot = await getDoc(_pgRef(id));
+    if (snapshot.exists()) sources.set(id,{...snapshot.data(),id});
+  }));
+  if (!current()) throw _holdChanged();
+  const candidates = roster.map(row => ({...row.data(),id:row.id}))
+    .filter(t => sharedScene(session,t.pageId) && t.pageId !== page.id && (reunite || t.pageId === from) &&
+      !frozenPawn(session,t) && travelingPlayer(t,VS.pages[t.pageId] || sources.get(t.pageId),_tokenDims(t)))
+    .map(t => _travelPiece(t,session,msg))
+    .sort((a,b) => +(b.id === actorId) - +(a.id === actorId) || a.name.localeCompare(b.name,'fr'));
+  if (actorId && !candidates.some(p => p.id === actorId)) throw _versionError('Le demandeur n’est plus disponible.');
+  const plan = await confirmTravel({from,page,origin,candidates,actorId,occupied,session,reunite});
+  if (!plan) return null;
+  if (!current()) throw _holdChanged();
+  // Une autre équipe peut se déplacer pendant le choix. Sur la scène
+  // ouverte ces contrôles utilisent les instantanés déjà reçus.
+  const latest = plan.pieces.length && sharedScene(session,page.id) ? await _travelBoard(page.id,session) : occupied;
+  return {...plan,session,page,from,occupied:latest,msg,sources};
+}
+
+async function _checkedTravel(tx,plan,s,arrival,current,knownPawn) {
+  const {session:before,pieces,page,mode,uids,from,occupied,msg} = plan;
+  const changed = () => _versionError('La répartition, les pions ou la destination ont changé. Vérifie le transfert.');
+  if (!current() || !arrival || !s || s.combat?.active || combatHold(s,page.id) ||
+      before.activePageId !== s.activePageId || !sameCharacterData(before.playerPages || {},s.playerPages || {}) ||
+      s.sessionContext?.groupId !== before.sessionContext?.groupId || s.sessionContext?.missionId !== before.sessionContext?.missionId ||
+      arrival.sceneVersion?.instance !== page.sceneVersion?.instance ||
+      arrival.cols !== page.cols || arrival.rows !== page.rows) throw changed();
+  const route = routeViewers(s,{from,to:page.id,mode,uids});
+  if (!route || !sameCharacterData(route,plan.route)) throw changed();
+  if (pieces.length) {
+    const placement = planArrival(arrival,occupied,pieces,plan.origin);
+    if (!placement || !sameCharacterData(placement.targets,plan.targets)) throw changed();
+  }
+  if (duplicateTraveler(occupied,pieces)) throw _versionError('Un personnage est déjà sur la destination. Vérifie les pions.');
+  const refs = pieces.map(p => _tokRef(p.id));
+  const live = await Promise.all(refs.map(ref => knownPawn?.id === ref.id ? knownPawn : tx.get(ref)));
+  if (!current()) throw changed();
+  const entries = pieces.map((piece,i) => {
+    const t = {...live[i].data(),id:piece.id};
+    if (!live[i].exists() || !travelingPlayer(t,VS.pages[t.pageId] || plan.sources.get(t.pageId),_tokenDims(t)) || frozenPawn(s,t) ||
+        !sameCharacterData(_travelPiece(t,s,msg),piece)) throw changed();
+    return {ref:refs[i],move:{pageId:page.id,...plan.targets[i]}};
+  });
+  return {route,entries};
+}
+
+async function _vttReunite(pageId) {
+  const ctx = _eventScope(), revision = _tableRevision;
+  if (!ctx || !pageId || !Object.keys(VS.session?.playerPages || {}).length) return;
+  const current = () => ctx.adventure === aid() && revision === _tableRevision && !!_eventScope()
+    && ctx.uid === STATE.user?.uid && VS.activePage?.id === pageId;
+  try {
+    await _vttOpenSceneFromPopover(pageId);
+    if (!current()) return;
+    const page = VS.activePage;
+    if (!await _confirmSceneShare(page) || !current()) return;
+    const transfer = await _prepareTravel({page,from:pageId,current,reunite:true});
+    if (!transfer || !current()) return;
+    const sessionRef = _sesRef(), dest = _pgRef(pageId);
+    await runTransaction(db,async tx => {
+      const [session,arrival] = await Promise.all([tx.get(sessionRef),tx.get(dest)]);
+      const travel = await _checkedTravel(tx,transfer,session.data(),arrival.data(),current);
+      for (const {ref,move} of travel.entries) tx.update(ref,move);
+      tx.update(sessionRef,travel.route);
+    });
+    if (current()) showNotif('Groupe réuni sur « '+page.name+' ».','success');
+  } catch (error) {
+    if (!error.userMessage) console.warn('[vtt] regroupement',error);
+    showNotif(error.userMessage || 'Regroupement impossible. Vérifie la connexion.','error');
+  }
+}
+
+// Jamais de prix, de DD, de destination ou d’identifiant de piège secret dans le
+// journal. Le MJ confirme le résultat, relit la demande et effectue une seule
+// transaction : un deuxième navigateur ne peut pas redéposer le même coffre.
+async function _commitDecor({current,edit,resolve,msg,chest,target,arrival:origin}) {
+  const ctx = _eventScope();
+  if (!ctx || !current()) throw _holdChanged();
+  const {pageId,instance} = ctx;
+  const changed = () => _versionError('La scène ou la demande a changé. Vérifie le décor.');
+  const actorId = msg?.decorRequest?.actorId;
+  if (msg && (typeof actorId !== 'string' || !actorId || actorId.includes('/'))) throw changed();
+  const sessionRef = _sesRef(), pageRef = _pgRef(pageId);
+  const targetRef = target && _pgRef(target), logRef = msg && doc(_logCol(),msg.id);
+  const actorRef = actorId && _tokRef(actorId), lootRef = chest && doc(db,`adventures/${ctx.adventure}/vtt/loot`);
+  const dest = target && VS.pages[target];
+  if (target && (!dest || target === pageId || !await _confirmSceneShare(dest))) return {cancelled:true};
+  const transfer = target && await _prepareTravel({page:dest,from:pageId,origin,msg,current});
+  if (target && !transfer) return {cancelled:true};
+  const entries = chest && await encounterLootEntries(chest,current);
+  if (!current()) throw changed();
+  return runTransaction(db,async tx => {
+    const [page,session,log,pawn,loot,arrival] = await Promise.all([pageRef,sessionRef,logRef,actorRef,lootRef,targetRef]
+      .map(ref => ref ? tx.get(ref) : null));
+    const s = session.data();
+    if (!current() || !page.exists() || page.data().sceneVersion?.instance !== instance
+        || combatHold(s,pageId) || !edit && !sharedScene(s,pageId)) throw changed();
+    const recorded = log?.data();
+    if (msg && (!recorded || recorded.decorOutcome || recorded.authorId !== msg.authorId ||
+      !sameJsonData(recorded.decorRequest,msg.decorRequest) || recorded.rollResult !== msg.rollResult
+      || recorded.rollRaw !== msg.rollRaw || recorded.isCrit !== msg.isCrit || recorded.isFumble !== msg.isFumble)) throw changed();
+    const scene = {...page.data(),id:pageId};
+    const result = edit ? edit(scene) : resolve(scene,recorded,pawn?.exists() ? {...pawn.data(),id:actorId} : null);
+    const travel = transfer && await _checkedTravel(tx,transfer,s,arrival.data(),current,pawn);
+    if (result.patch) tx.update(pageRef,result.patch);
+    if (lootRef) tx.set(lootRef,depositLoot(loot.data(),'loot',entries));
+    if (travel) {
+      for (const {ref,move} of travel.entries) tx.update(ref,move);
+      tx.update(sessionRef,travel.route);
+    }
+    if (logRef) tx.update(logRef,{decorOutcome:result.outcome});
+    return result;
+  });
+}
 
 function _eventScope() {
   const page = VS.activePage;
   if (!STATE.isAdmin || !page?.id || !aid() || !STATE.user?.uid || STATE.currentPage !== 'vtt' || db.training) return null;
   return { adventure:aid(), uid:STATE.user.uid, pageId:page.id, instance:page.sceneVersion?.instance,
-    live:VS.session?.activePageId === page.id,
+    live:sharedScene(VS.session,page.id),
     ready:_confirmedEventSession && _sceneBoundPageId === page.id && !!_sceneSnapshots?.pawns };
 }
 
@@ -17680,7 +18247,7 @@ function _eventBoard(triggers = null) {
     };
     return {page, actors, after, trajectory, combat:VS.session?.combat};
   }
-  return { page, actors, premium:_vttAdvancedPremium(), live:page.id === VS.session?.activePageId,
+  return { page, actors, premium:_vttAdvancedPremium(), live:sharedScene(VS.session,page.id),
     conditions:CONDITION_LIBRARY.filter(c => canManipulateCondition(c,'ground')),
     stats:STAT_META.map(s => ({id:s.key,label:s.label})) };
 }
@@ -17701,7 +18268,7 @@ async function _applySceneEvent(rule, valid) {
   const changed = () => _versionError('La scène ou ses pions ont changé. Vérifie l’événement.');
   await runTransaction(db,async tx => {
     const [session,page,...targets] = await Promise.all([sessionRef,pageRef,...reveal,...(ground ? [ground] : [])].map(ref => tx.get(ref)));
-    if (!valid() || session.data()?.activePageId !== pageId || !page.exists()
+    if (!valid() || !sharedScene(session.data(),pageId) || !page.exists()
         || page.data().sceneVersion?.instance !== instance) throw changed();
     if (action.type === 'reveal') {
       if (!targets.length || !targets.every(t => availableReinforcement(t.data(),pageId))) throw changed();
@@ -17778,6 +18345,7 @@ async function _createGroupVersion(sourceId, link, current) {
   if (!created) return;
   if (created.fresh) {
     copySceneEvents({ adventure, uid, sourceId, pageId, instance, refs });
+    copyDecor({adventure,uid,source:{id:sourceId},pageId,instance});
   }
   if (!current()) return;
   VS.pages[pageId] = {...created.page, id:pageId, createdAt:created.page.createdAt || new Date()};
@@ -17795,7 +18363,7 @@ async function _vttDuplicatePage(id) {
   let name = baseName;
   let suffix = 2;
   while (existingNames.has(name.toLocaleLowerCase('fr'))) name = `${baseName} ${suffix++}`;
-  const { id:_id, createdAt:_createdAt, updatedAt:_updatedAt, order:_order, sceneVersion:_version, ...scene } = source;
+  const { id:_id, createdAt:_createdAt, updatedAt:_updatedAt, order:_order, sceneVersion:_version, challenge:_challenge, ...scene } = source;
   const order = nextSceneOrder(VS.pages, (source.folder || '').trim());
   try {
     const adventure = aid();
@@ -17815,6 +18383,7 @@ async function _vttDuplicatePage(id) {
     }
     await batch.commit();
     if (adventure !== aid() || !STATE.isAdmin) return;
+    copyDecor({adventure,uid:STATE.user.uid,source,pageId:pageRef.id});
     VS.pages[pageRef.id] = {
       ...scene,
       id:pageRef.id,
@@ -17839,7 +18408,8 @@ async function _vttWithdrawPage(pageId) {
   try {
     const withdrawn = await runTransaction(db, async tx => {
       const session = await tx.get(broadcast.ref);
-      if (scope !== aid() || !STATE.isAdmin || session.data()?.activePageId !== pageId) return false;
+      if (scope !== aid() || !STATE.isAdmin || session.data()?.activePageId !== pageId ||
+          Object.keys(session.data()?.playerPages || {}).length) return false;
       tx.update(broadcast.ref, {activePageId:null});
       return true;
     });
@@ -17855,6 +18425,10 @@ async function _vttWithdrawPage(pageId) {
 
 // N’interrompre le partage que si la scène risque de mélanger deux progressions.
 async function _confirmSceneShare(page) {
+  if (combatHold(VS.session,page.id)) {
+    showNotif('Cette scène est suspendue. Ouvre-la puis choisis « Reprendre ».','info');
+    return false;
+  }
   const conflict = sharingConflict(page,Object.values(VS.pages),VS.session);
   if (!conflict) return true;
   const adventure = aid(), revision = _tableRevision, origin = VS.session?.activePageId;
@@ -17873,6 +18447,7 @@ async function _confirmSceneShare(page) {
 // Envoyer tous les joueurs vers une page spécifique (depuis la liste)
 async function _vttSendToPage(pageId) {
   const page = VS.pages[pageId]; if (!page || !STATE.isAdmin) return;
+  if (Object.keys(VS.session?.playerPages || {}).length) return _vttReunite(pageId);
   const scope = aid();
   const broadcast = {ref:_sesRef(), from:VS.session?.activePageId || null, to:pageId};
   if (broadcast.from === pageId) return;
@@ -17890,6 +18465,7 @@ async function _vttSendToPage(pageId) {
 }
 async function _vttSendAndBring(pageId) {
   const page = VS.pages?.[pageId]; if (!page || !STATE.isAdmin) return;
+  if (Object.keys(VS.session?.playerPages || {}).length) return _vttReunite(pageId);
   if (VS.activePage?.id !== pageId) await _switchPage(pageId);
   if (pageId !== VS.activePage?.id) return;
   return _vttBringOnlinePlayers(pageId);
@@ -18020,7 +18596,8 @@ function _vttRefreshRegiePlacement() {
     const {w,h} = _regiePlacement.zone;
     ghost.className = 'vtt-placement-ghost is-event-zone';
     ghost.replaceChildren();
-    bar.innerHTML = `<span><b>Zone privée · ${w} × ${h}</b><small>Clique sur le coin supérieur gauche</small></span>
+    const point = _regiePlacement.label;
+    bar.innerHTML = `<span><b>${point ? _esc(point) : 'Zone privée · '+w+' × '+h}</b><small>${point ? 'Clique sur une case' : 'Clique sur le coin supérieur gauche'}</small></span>
       <button type="button" data-vtt-fn="_vttReturnFromPlacement">Retour</button>`;
     _uncoverPlayfield();
     return;
@@ -18289,6 +18866,7 @@ export async function _vttCommitPlacement(ids, cells, { visible = true, sendAfte
       (!await _confirmSceneShare(VS.activePage) || pageId !== VS.activePage?.id)) return false;
   const tokens = ids.map(id => VS.tokens[id]?.data);
   if (!tokens.every(t => t && _canControlToken(t))) return false;
+  if (_heldPlacement(pageId,tokens)) return false;
   if (tokens.some((t,i) => terrainBlocked(VS.terrain,cells[i].col,cells[i].row,_tokenDims(t)))) {
     showNotif('Un mur occupe cet emplacement.', 'warning');
     return false;
@@ -18554,7 +19132,10 @@ async function _undoTokenMoves(scope, entries, broadcast = null) {
   const count = await runTransaction(db, async tx => {
     if (aid() !== scope || !VS.activePage || (broadcast && !STATE.isAdmin)) return null;
     const session = broadcast ? await tx.get(broadcast.ref) : null;
-    if (broadcast && (session.data()?.activePageId !== broadcast.to || aid() !== scope)) return null;
+    const status = session?.data() || VS.session;
+    if (combatHold(status,broadcast?.from) || combatHold(status,broadcast?.to)) return null;
+    if (broadcast && (session.data()?.activePageId !== broadcast.to || aid() !== scope ||
+        Object.keys(status.playerPages || {}).length)) return null;
     // En mode compact, une scène absente du cache n'est pas forcément supprimée.
     // Ne relire que les origines manquantes, au clic sur Annuler.
     const origins = new Set(entries.map(entry => entry.from.pageId).filter(Boolean));
@@ -18569,7 +19150,8 @@ async function _undoTokenMoves(scope, entries, broadcast = null) {
     if (aid() !== scope || !VS.activePage || (broadcast && (!STATE.isAdmin || missing.has(broadcast.from)))) return null;
     const safe = entries.filter(({from, move}, i) => {
       const current = snapshots[i].data();
-      return current && _canControlToken(current) && !missing.has(from.pageId)
+      return current && !frozenPawn(status,current) && !frozenPawn(status,from)
+        && _canControlToken(current) && !missing.has(from.pageId)
         && Object.entries(move).every(([k,v]) => current[k] === v);
     });
     // Ne pas séparer le groupe du plateau que les joueurs regardent.
@@ -18590,6 +19172,7 @@ async function _undoTokenMoves(scope, entries, broadcast = null) {
 }
 
 async function _vttSendTokensToReserve(ids) {
+  if (_heldPlacement(null,ids.map(id=>VS.tokens[id]?.data))) return false;
   const scope = aid();
   const uid = STATE.user?.uid;
   const snapshots = [...new Set(ids)]
@@ -18696,6 +19279,7 @@ async function _vttMoveTokenToPage(tokenId, pageId) {
   const token = VS.tokens[tokenId]?.data;
   const page = VS.pages[pageId];
   if (!STATE.isAdmin || !page || !token || token.pageId === pageId) return;
+  if (_heldPlacement(pageId,[token])) return;
   const [target] = _vttPlacementCells([token], token, page);
   if (!target) return;
   const from = {pageId:token.pageId || null, col:token.col ?? 0, row:token.row ?? 0};
@@ -20848,7 +21432,7 @@ function _vttFinderCatalog(scope, query) {
   const local = scope === 'table';
   const pages = scope === 'scene' || local ? Object.values(VS.pages || {}).map(page => ({
     kind:'scene', id:page.id, title:page.name || 'Scène', meta:page.folder || 'Sans dossier',
-    image:_pageThumbUrl(page), badge:page.id === VS.session?.activePageId ? 'Joueurs' : (page.id === VS.activePage?.id ? 'Aperçu' : 'Ouvrir'),
+    image:_pageThumbUrl(page), badge:sharedScene(VS.session,page.id) ? 'Joueurs' : (page.id === VS.activePage?.id ? 'Aperçu' : 'Ouvrir'),
   })) : [];
   const people = [];
   if (local || scope === 'npc') {
@@ -21680,6 +22264,8 @@ function _buildHtml() {
       <footer class="vtt-distribution-foot"><div id="vtt-placement-selection" hidden></div><span id="vtt-distribution-count"></span></footer>
     </aside>
     ` : ''}
+    <div class="vtt-stage-shell">
+      ${!db.training ? '<button id="vtt-challenge" type="button" aria-live="polite" data-vtt-fn="_vttChallenge" hidden></button>' : ''}
     <div class="vtt-stage-column">
       <div class="vtt-preview-label">Aperçu — Les joueurs ne voient pas cette scène</div>
       <div class="vtt-canvas-wrap" id="vtt-canvas-wrap" data-pointer-no-scroll></div>
@@ -21709,6 +22295,7 @@ function _buildHtml() {
       </div>
     </div>
 
+    </div>
     <!-- ── PANNEAU GLISSANT : fiche/chat + réserve MJ ── -->
     <aside class="vtt-slide" id="vtt-slide" data-slide="sheet" aria-hidden="true">
       <div class="vtt-slide-hd">
@@ -22195,6 +22782,8 @@ export const VTT_ACTIONS = {
   _aimCancel,
   _vttSessionMenu,
   _vttStartCombat,
+  _vttPauseFight,
+  _vttResumeFight,
   _vttToggleTheme: () => toggleTheme(),
   // Mode performance : bascule live (coupe les ombres des tokens + bride le DPR).
   // Persisté par client ; le joueur qui lag l'active et retrouve du FPS.
@@ -22385,6 +22974,11 @@ export const VTT_ACTIONS = {
   _vttDuplicatePage,
   _vttGroupScene,
   _vttSceneEvents,
+  _vttSceneDecor,
+  _vttChallenge, _vttChallengeFromLog,
+  _vttReunite,
+  _vttAtmosphere,
+  _vttResolveDecor,
   _vttReturnFromPlacement:_returnFromPlacement,
   _vttDuplicateToken,
   _vttEditPage,

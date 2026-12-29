@@ -6,6 +6,8 @@ import { effectRound, summonExpired, periodicFormula, periodicHealShares, effect
 import { tokenActiveEffects, tokenBuffLabel } from '../assets/js/features/vtt/vtt-token-visual.js';
 import { creatureRegen, isInnateEffect, keepInnateEffect } from '../assets/js/features/vtt/vtt-creature-uses.js';
 import { roundTurnReset, nextTurnEpoch } from '../assets/js/features/vtt/vtt-turn-flags.js';
+import { frozenPawn, combatHold } from '../assets/js/features/vtt/vtt-combat-hold.js';
+import { sameCharacterData } from '../assets/js/features/vtt/vtt-scene-state.js';
 
 // Vraies transitions MJ + mise à jour des documents en mémoire. Aucun accès Firebase.
 const turns = readFileSync(new URL('../assets/js/features/vtt/vtt-combat-turns.js', import.meta.url), 'utf8');
@@ -13,6 +15,7 @@ function table(combat, data, hooks = {}) {
   const VS = { session: { combat }, tokens: { pj: { data } } };
   const writes = [], zones = [], breaks = [];
   const ctx = {
+    sameCharacterData,
     VS, creatureRegen, isInnateEffect, keepInnateEffect, STATE:{ isAdmin:true }, tokenBuffLabel, effectRound, summonExpired, periodicFormula, periodicHealShares, effectIsActive, resolvePendingDuration, nextTurnEpoch, roundTurnReset,
     TURN_EPOCH_ENABLED:true, db:{}, _sesRef:()=>'session', _tokRef:id=>id, deleteField:()=>null,
     setDoc:async (_, patch) => { VS.session.combat = { ...VS.session.combat, ...patch.combat }; },
@@ -25,12 +28,25 @@ function table(combat, data, hooks = {}) {
     _applyTurnEpoch:()=>{}, _requestPlayerReserve:()=>null, _vttApplyBeastAuras:()=>[],
     _vttExpireSpellZones:turn=>zones.push(turn), _persistInvocationState:()=>{},
     _vttBreakConcentrationEffects:id=>breaks.push(id), _renderCombatTrackerSoon:()=>{}, showNotif:()=>{},
-    ...hooks,
+    frozenPawn, combatHold, ...hooks,
   };
   runInNewContext(turns.slice(turns.indexOf('function _turnResetPatch')).replaceAll('export ', ''), ctx);
   return { VS, writes, zones, breaks, toggle:ctx._vttToggleCombat, next:ctx._vttNextRound,
     durations:()=>tokenActiveEffects(data, {}, effectRound(VS.session.combat)).map(e=>e.turnsLeft) };
 }
+
+test('une autre scène en combat ne consomme aucun effet, soin, recharge ou invocation de la scène suspendue', async () => {
+  const t = table({active:true,round:7,turnEpoch:15},{pageId:'paused',id:'pj',summonExpiresAtRound:1,
+    beastId:'a',beastRecharge:{ab:true},buffs:[{type:'dot'}],conditions:[{id:'gel',expiresAtRound:3}]});
+  t.VS.session.combatHolds = {paused:{round:2}};
+  t.VS.activePage = {id:'other'};
+  await t.next();
+  assert.equal(t.VS.session.combat.round,8);
+  assert.deepEqual(t.writes,[]);
+  t.VS.activePage = {id:'paused'};
+  await t.next();
+  assert.equal(t.VS.session.combat.round,8);
+});
 
 test('arrêt au round 11 : conserver les 2 tours restants, même après trois reprises et une reconnexion', async () => {
   const data = { id:'pj', turnEpoch:12, conditions:[{id:'gel', expiresAtRound:12}, {id:'permanent'}],

@@ -292,7 +292,8 @@ test('un onglet VTT masqué coupe aussi ses flux visuels, sans rejouer l\'absenc
   assert.match(vtt, /const key = catalogKey\('pages'\)[\s\S]*?gmSceneFeed\([\s\S]*?watchTableCatalog\(key/);
   assert.match(vtt, /if \(isSceneReelOpen\(\) \|\| hasTableCatalog\(key\)\) feed\.expand\(\);\s*else if \(startingScene\) feed\.sync\(startingScene\);/);
   assert.match(vtt, /const requestedScene = _tableReturn\?\.scene \|\| sceneRoute\?\.\[1\]/);
-  assert.match(vtt, /_gmScenes\?\.sync\(requestedScene \|\| VS\.session\.activePageId\)/);
+  assert.match(vtt, /_gmScenes\?\.sync\(requestedScene \|\| VS\.session\.activePageId \|\| startingScene\)/);
+  assert.match(vtt, /!sessionReady && !startingScene && !VS\.session\.activePageId && !VS\.activePage\) \{\s*startingScene = Object\.entries\(VS\.session\.combatHolds/);
   assert.match(vtt, /_baseTokenUnsubs\.push\(watchTableCatalog\(catalogKey\(type\)/);
   assert.match(vtt, /STATE\.isAdmin \? null : playerSceneFeed\(\(id, publish\) => \{\s*return tableStream\('board',\(next,fail\) => onSnapshot\(_pgRef\(id\)/);
   assert.match(vtt, /_watchVttStream\(\(\) => \{ _startPresence\(\(\) => \{ _onlinePlayers\?\.schedule\(\); _hostDirectTable\(\); \}\); return _resetPresence; \}, \{ pausable: !STATE\.isAdmin \}\)/);

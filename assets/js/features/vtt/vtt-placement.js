@@ -27,6 +27,15 @@ export function orderParty(candidates, suggested) {
     || a.id.localeCompare(b.id));
 }
 
+export function entryPoint(page, point) {
+  const {cols,rows} = page || {};
+  if (![cols,rows].every(n => Number.isSafeInteger(n) && n > 0)) return null;
+  if (point == null) return {col:Math.floor(cols/2),row:Math.floor(rows/2)};
+  const {col,row} = point;
+  return Number.isInteger(col) && Number.isInteger(row) && col >= 0 && row >= 0 &&
+    col < cols && row < rows ? {col,row} : null;
+}
+
 // Une seule règle pour le curseur, le tampon et le dépôt manuel. Une grande
 // pièce au bord reste entière et ne glisse pas sur l’autre axe.
 export function manualPlacement(page, { w = 1, h = 1 }, { col, row }) {

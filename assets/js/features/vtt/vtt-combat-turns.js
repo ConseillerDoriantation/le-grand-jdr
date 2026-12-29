@@ -15,6 +15,8 @@ import { VS } from './vtt-state.js';
 import { summonExpired, effectRound, periodicFormula, periodicHealShares, effectIsActive, resolvePendingDuration } from './vtt-effect-clock.js';
 import { db, updateDoc, setDoc, serverTimestamp, writeBatch, deleteField } from '../../config/firebase.js';
 import { showNotif } from '../../shared/notifications.js';
+import { confirmModal } from '../../shared/modal.js';
+import { sameCharacterData } from './vtt-scene-state.js';
 import { _sesRef, _tokRef } from './vtt-refs.js';
 import { _live } from './vtt-effective.js';
 import { normalizeTokenTurnOrder, turnParticipants, turnCursor, tokenBuffLabel, moveInTurnOrder } from './vtt-token-visual.js';
@@ -23,6 +25,7 @@ import { bumpHeal } from '../../shared/stats.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
 import { _renderCombatTrackerSoon, openRoundReport, _turnTimerStartMs } from './vtt-combat-tracker.js';
 import { newTurnClock, changeTurnClock } from './vtt-clock.js';
+import { frozenPawn, combatHold } from './vtt-combat-hold.js';
 import { _renderInspectorSoon } from './vtt-inspector.js';
 import { rememberTurn } from './vtt-turn-brief.js';
 import { _requestPlayerReserve, _canControlToken, CONDITION_BY_ID, _rollDiceDetailed, _setHp, _persistInvocationState, _vttTriggerConcentrationSave, _vttBreakConcentrationEffects, _vttExpireSpellZones, _turnEpoch, _applyTurnEpoch, _vttLogTargetFields, _vttApplyBeastAuras } from './vtt.js';
@@ -201,10 +204,20 @@ export async function _vttSetTurnTimer(command) {
 }
 
 let _resolvingRound = false;
+export async function withCombatLock(task) {
+  if (!STATE.isAdmin || _resolvingRound) return showNotif('Une mise à jour du combat est déjà en cours.', 'info');
+  _resolvingRound = true;
+  try { return await task(); } finally { _resolvingRound = false; }
+}
+
 async function _changeCombat(apply, startSession) {
   // Seul le stockage éphémère du terrain peut avancer un tour en solo.
   const allowed = () => STATE.isAdmin || (db.training === true && apply === _nextRound);
   if (!allowed() || _resolvingRound) return;
+  if (combatHold(VS.session, VS.activePage?.id)) {
+    showNotif('Combat suspendu sur cette scène. Reprends-le ou ouvre une autre scène.', 'info');
+    return;
+  }
   _resolvingRound = true;
   try {
     // Un retour sur la table remplace le registre de pions, même pour la
@@ -219,6 +232,15 @@ async function _changeCombat(apply, startSession) {
     // Un arrêt ne touche qu'à la session. Si les PV d’un pion déjà présent
     // manquent, ne pas charger la réserve pour un changement refusé d’avance.
     const stopping = apply === _toggleCombat && session?.active;
+    const starting = apply === _toggleCombat && !stopping;
+    const audience = VS.session?.playerPages, primary = VS.session?.activePageId;
+    if (starting && Object.values(audience || {}).some(id => id && id !== primary)) {
+      const ok = await confirmModal('Les joueurs resteront sur leurs scènes. Le compteur de tours et la durée des effets sont communs. Pour les rassembler avant de jouer, utilise « Réunir le groupe ici » dans le menu de la scène.', {
+        title:'Le groupe est séparé', confirmLabel:startSession ? 'Démarrer la séance et le combat' : 'Lancer le combat',
+        compact:true,danger:false,
+      });
+      if (!ok || !onTable()) return;
+    }
     if (apply === _nextRound && !_roundReady(effectRound(session)+1)) return;
     const pending = !stopping && !db.training && _requestPlayerReserve();
     if (pending && !await pending) return;
@@ -226,8 +248,8 @@ async function _changeCombat(apply, startSession) {
     if (!onTable() || session?.active !== current?.active || session?.round !== current?.round
       || session?.turnEpoch !== current?.turnEpoch || session?.effectRound !== current?.effectRound) return;
     // Un autre MJ a pu ouvrir / clore la séance pendant le chargement des pions.
-    if (apply === _toggleCombat && !stopping &&
-        (live !== !!VS.session?.live || sessionKey !== VS.session?.statsSessionKey)) {
+    if (starting && (live !== !!VS.session?.live || sessionKey !== VS.session?.statsSessionKey ||
+        primary !== VS.session?.activePageId || !sameCharacterData(audience,VS.session?.playerPages))) {
       showNotif('La séance a changé. Vérifie son état avant de lancer le combat.', 'info');
       return;
     }
@@ -274,7 +296,7 @@ async function _toggleCombat(onTable, startSession) {
     // Seuls les anciens états différés nécessitent encore une conversion.
     Object.keys(VS.tokens).forEach(id => {
       const tokData = VS.tokens[id]?.data;
-      if (!tokData) return;
+      if (!tokData || frozenPawn(VS.session,tokData)) return;
       const updates = _turnResetPatch(tokData, epoch);
       if (Array.isArray(tokData.conditions) && tokData.conditions.some(c => c?.pendingDuration != null && c.expiresAtRound == null)) {
         updates.conditions = tokData.conditions.map(c => resolvePendingDuration(c, next.effectRound));
@@ -305,6 +327,7 @@ function _roundVitals(live) {
 
 function _roundReady(round) {
   for (const { data } of Object.values(VS.tokens)) {
+    if (frozenPawn(VS.session,data)) continue;
     if (!_periodicEffects(data, round).length) continue;
     const live = _live(data);
     if (!_roundVitals(live)) {
@@ -361,6 +384,7 @@ async function _nextRound(onTable) {
   }
   await Promise.all(Object.keys(VS.tokens).map(async id => {
     const td = VS.tokens[id]?.data;
+    if (frozenPawn(VS.session,td)) return;
     const dots = _periodicEffects(td, round);
     if (!dots.length) return;
     let totalDmg = 0;
@@ -447,7 +471,7 @@ async function _nextRound(onTable) {
   if (!onTable()) return;
   await Promise.all(Object.keys(VS.tokens).map(async id => {
     const td = VS.tokens[id]?.data;
-    if (!td?.beastId || summonExpired(td,round)) return;
+    if (!td?.beastId || frozenPawn(VS.session,td) || summonExpired(td,round)) return;
     const regens = creatureRegen(td, VS.bestiary?.[td.beastId]?.traits, round - 1);
     if (!regens.length && !td.dmgTypesSinceTurn?.length) return;
     const lT = _live(td);
@@ -487,7 +511,7 @@ async function _nextRound(onTable) {
   const expiredConcentrations = [];
   Object.keys(VS.tokens).forEach(id => {
     const tokData = VS.tokens[id]?.data;
-    if (!tokData) return;
+    if (!tokData || frozenPawn(VS.session,tokData)) return;
     // ── Cleanup auto des tokens summons expirés (invocation, sentinelle, arme) ──
     // Tout summon dont la durée est atteinte se dissipe (round > summonExpiresAtRound),
     // y compris les canalisés : summonExpiresAtRound porte le plafond de durée de la

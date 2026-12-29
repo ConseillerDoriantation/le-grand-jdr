@@ -924,6 +924,8 @@ export function fogRenderWalls(page, admin) {
       else _addClosedDoorVisual(K, group, g, k);
     } else _addWindowVisual(K, group, g, state, k);
 
+    // L’animation du cadenas doit démarrer sur un groupe déjà rattaché.
+    _wallsLayer.add(group);
     if (_lockIsVisible(w, isAdmin, page)) _addLockMedallion(K, group, w, g);
 
     const canInteract = isAdmin || _playerStructureIsVisible(g, page);
@@ -966,7 +968,6 @@ export function fogRenderWalls(page, admin) {
         });
       }
     }
-    _wallsLayer.add(group);
   }
 
   // ── Rectangles de brouillard manuel en mode édition ──────────────────────

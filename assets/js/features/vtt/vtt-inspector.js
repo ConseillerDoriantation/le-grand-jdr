@@ -18,6 +18,7 @@ import { lastTurn, turnBrief } from './vtt-turn-brief.js';
 import { _chatMsgs, turnReactionOptions } from './vtt-chat.js';
 import { ACTION_KEYS } from './vtt-command-keys.js';
 import { sceneFolders } from './vtt-scene-list.js';
+import { sharedScene } from './vtt-scene-state.js';
 import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
 import { _esc, _searchIncludes, plural } from '../../shared/html.js';
 import { textColor } from '../../shared/format.js';
@@ -103,7 +104,7 @@ function _sendPages(t) {
   if (!_manageSendOpen) return '';
   const groups = sceneFolders(Object.values(VS.pages).filter(p => p.id !== t.pageId), VS.session?.pageFolderOrder || []);
   const pages = groups.flatMap(({folder,pages}) => pages.map(page => {
-    const active = page.id === VS.session?.activePageId;
+    const active = sharedScene(VS.session,page.id);
     const hint = [folder, active ? 'Joueurs' : ''].filter(Boolean).join(' · ');
     const title = page.name || 'Sans titre';
     return `<button type="button" data-vtt-fn="_vttMoveTokenToPage" data-vtt-args="${_esc(t.id)}|${_esc(page.id)}"

@@ -1608,7 +1608,9 @@ export function updateQuestMembership(id, participants, { remove = false } = {})
 // les interactions concurrentes (réactions, réponses…) qui ne doivent pas
 // s'écraser mutuellement avec un simple read → update côté feature.
 // `mutator` retourne le document complet suivant, ou null pour annuler.
-export async function mutateInCol(col, id, mutator) {
+// En mode patch : seulement les champs de premier niveau à remplacer
+// sur le document existant, sans retransmettre le reste (ex. grande carte).
+export async function mutateInCol(col, id, mutator, { patch = false } = {}) {
   const path = _colPath(col);
   const ref = doc(db, path, id);
   return _trackWrite(`${path}/${id}`, async () => {
@@ -1618,10 +1620,14 @@ export async function mutateInCol(col, id, mutator) {
         const current = snapshot.exists() ? snapshot.data() : null;
         const value = await mutator(current);
         if (value == null) return null;
-        transaction.set(ref, value);
+        if (patch) transaction.update(ref, value);
+        else transaction.set(ref, value);
         return value;
       });
-      if (next != null) _cachePatchReplace(path, id, next);
+      if (next != null) {
+        if (patch) _cachePatchUpdate(path, id, next);
+        else _cachePatchReplace(path, id, next);
+      }
       return next;
     } catch (e) {
       _handleFirestoreError(e, `mutateInCol(${path}/${id})`);

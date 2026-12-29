@@ -670,7 +670,10 @@ export function _renderChatLogImpl(msgs) {
   const removed = removedCharacterRefs(VS.session?.removedCharacters);
   if (removed.characters.size) msgs = msgs.map(msg => redactRemovedCharacterFromLog(msg, removed));
   const lastIds = new Set(_chatMsgs.map(message => message.id));
+  const hasAttempt = m => !!m.challengeAttempt;
+  const refreshChallenge = msgs.some(hasAttempt) || _chatMsgs.some(hasAttempt);
   _chatMsgs = msgs;
+  if (refreshChallenge) document.dispatchEvent(new Event('vtt-challenge-rolls'));
   _runeRefreshSoon();
   const allMsgs = msgs;
   const categoryOf = type => _CHAT_TYPES.combat.has(type) ? 'combat'
@@ -1532,7 +1535,7 @@ export function _renderChatLogImpl(msgs) {
       ? '<div class="vtt-log-private-note"><strong>Jet privé du MJ</strong><em>Invisible pour les joueurs</em></div>'
       : '';
     const main = rows ? _explained(i, total, head, body, rows, name) : _entry(total, head, body);
-    return `<div class="vtt-log vtt-log--${theme} vtt-log--skill-roll${m.gmOnly ? ' vtt-log--gm-hidden' : ''}">${privateNote}${main}</div>`;
+    return `<div class="vtt-log vtt-log--${theme} vtt-log--skill-roll${m.gmOnly ? ' vtt-log--gm-hidden' : ''}">${privateNote}${main}${decorResponse(m)}</div>`;
   };
 
   const renderRoll = (m, i, ts) => {
@@ -1577,6 +1580,24 @@ export function _renderChatLogImpl(msgs) {
         ${replies.some(r => r.uid && r.uid === myUid) ? 'Préparer un autre jet' : 'Préparer le jet'}</button>`;
   }
 
+  function decorResponse(m) {
+    if (m.challengeAttempt && !m.gmOnly && !m.simulated) {
+      const done = typeof m.challengeDecision === 'string' && m.challengeDecision;
+      const open = !done && m.id && !m._optimistic && VS.activePage?.challenge &&
+        VS.activePage.id === m.challengeAttempt.pageId && VS.activePage.challenge.id === m.challengeAttempt.id;
+      return `<div class="vtt-decor-log${done ? ' is-done' : ''}"><span>Défi collectif${done ? ' · '+_esc(done) : ''}</span>
+        ${open ? `<button type="button" class="vtt-check-prepare" data-vtt-fn="_vttChallengeFromLog" data-vtt-args="${_esc(m.id)}">Voir le défi</button>` : ''}</div>`;
+    }
+    if (!m.decorRequest || m.simulated || m.gmOnly) return '';
+    const request = m.decorRequest;
+    const label = request.search ? 'Fouille' : String(request.label || 'Interaction').slice(0,90);
+    const done = typeof m.decorOutcome === 'string' && m.decorOutcome;
+    const review = STATE.isAdmin && !m._optimistic && !done && m.id
+      ? `<button type="button" class="vtt-check-prepare" data-vtt-fn="_vttResolveDecor" data-vtt-args="${_esc(m.id)}">Examiner</button>` : '';
+    return `<div class="vtt-decor-log${done ? ' is-done' : ''}"><span>${_esc(done || (m.type === 'roll' ? label : 'Demande au MJ'))}</span>
+      ${review || (!done ? '<small>En attente</small>' : '')}</div>`;
+  }
+
   /** Message chat normal */
   const renderChat = (m, previous = null) => {
     const request = STATE.isAdmin && m.placementRequest && requestedPawn(m,VS.characters,VS.tokens,VS.activePage?.id);
@@ -1598,6 +1619,7 @@ export function _renderChatLogImpl(msgs) {
         <span class="vtt-log-chat-who${isMe?' me':''}">${_esc(m.authorName||'?')} ${_ts(m)}</span>
         <span class="vtt-log-chat-text">${_applyEmotes(_esc(m.text||''))}</span>
         ${m.checkRequest ? requestInfo(m.id) : ''}
+        ${decorResponse(m)}
         ${request ? `<button type="button" class="vtt-check-prepare" data-vtt-fn="_vttPlaceRequestedPawn" data-vtt-args="${_esc(m.id)}">Placer ${_esc(request.nom || 'le personnage')}</button>` : ''}
         <button type="button" class="vtt-chat-reply-btn" data-vtt-fn="_vttChatReply" data-vtt-args="${_esc(m.id)}" title="Répondre" aria-label="Répondre">↩</button>
       </div>
